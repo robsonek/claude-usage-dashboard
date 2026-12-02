@@ -251,3 +251,26 @@ def test_resets_cell_is_relative_with_absolute_title():
         {'text': 'reset due', 'title': 'Reset was due 11:00'}
     assert js("L.resetsCell(null, NOW, 'not started')") == {'text': 'not started', 'title': ''}
     assert js("L.resetsCell(null, NOW)") == {'text': '--', 'title': ''}
+
+
+# Decision 3 as revised by the owner: balanced rows of equal-width cards.
+def test_balanced_columns_at_four_and_one_max():
+    assert js("[1,2,3,4,5,6,7,8,9].map(n => L.balancedColumns(n, 4))") == [1, 2, 3, 4, 3, 3, 4, 4, 3]
+    # 5 -> 3 + 2, 6 -> 3 + 3, 7 -> 4 + 3, 9 -> 3 + 3 + 3
+    assert js("[1,2,3,4,5,6,7,8,9].map(n => L.balancedColumns(n, 1))") == [1] * 9
+    assert js("L.balancedColumns(0, 4)") == 1
+
+
+def test_max_columns_that_fit_the_bar():
+    assert js("L.maxColumns(1210)") == 4          # ~260px cards with 10px gaps
+    assert js("L.maxColumns(1069)") == 3          # 4 cards need 4*260 + 3*10 = 1070
+    assert js("L.maxColumns(306)") == 1           # phone
+    assert js("L.maxColumns(0)") == 1
+
+
+def test_account_bars_share_one_card_width():
+    # active and disabled bars: each balanced, the wider column count wins
+    assert js("L.accountGridColumns([5, 0], 4)") == 3
+    assert js("L.accountGridColumns([5, 2], 4)") == 3
+    assert js("L.accountGridColumns([4, 1], 4)") == 4
+    assert js("L.accountGridColumns([0, 0], 4)") == 1

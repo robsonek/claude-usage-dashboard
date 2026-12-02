@@ -2,6 +2,7 @@
 // Pure helpers (time formats, verdicts, even-pace line) live in dashboard-logic.js,
 // loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
 // hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
+// maxColumns, accountGridColumns,
 // xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, paceFraction, resetsCell,
 // accountVerdictLine, bestNowNote, idealLine.
 
@@ -291,6 +292,19 @@ function restoreAccountFocus(id) {
     if (btn) btn.focus({ preventScroll: true });
 }
 
+// Balanced rows of equal-width cards: one column count for both bars (from
+// the visible cards and how many ~260px cards fit), recomputed on every
+// render, on Show/Hide disabled and on resize.
+function layoutAccountBars() {
+    const bars = [$('account-bar'), $('account-bar-disabled')];
+    const counts = bars.map(b => (b.hidden ? 0 : b.children.length));
+    const cs = getComputedStyle(bars[0]);
+    const width = $('account-section').clientWidth
+        - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const cols = accountGridColumns(counts, maxColumns(width));
+    for (const b of bars) b.style.setProperty('--cols', String(cols));
+}
+
 function renderAccountBar() {
     const focusId = focusedAccountId();
     const bar = $('account-bar');
@@ -299,6 +313,7 @@ function renderAccountBar() {
     bar.replaceChildren(...activeAccounts.map(accountCard));
     renderDisabledAccounts();
     renderSelectedHeader();
+    layoutAccountBars();
     restoreAccountFocus(focusId);
 }
 
@@ -342,6 +357,7 @@ function toggleDisabledAccounts() {
         }
     }
     renderDisabledAccounts();
+    layoutAccountBars();
 }
 
 function renderDisabledAccounts() {
@@ -860,6 +876,8 @@ async function refreshAll(force) {           // first load, account switch, manu
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+    layoutAccountBars();                     // the loading skeleton too
+    window.addEventListener('resize', layoutAccountBars);
     initCharts();
     // Resolve (and correct) currentAccount before the first data fetch, so a
     // stale stored id can't make /api/current?account=N fail on first paint.

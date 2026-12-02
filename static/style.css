@@ -178,11 +178,13 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 }
 
 /* Account bar on the dashboard (mini-card per account; hidden when ≤1 active) */
-/* A grid, not a wrapping flex row: every card keeps the column width, so a
-   last card alone on its row never stretches full width. min() keeps one
-   column inside very narrow screens. */
-.account-bar{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:10px;margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
-/* display:grid would defeat the hidden attribute (JS hides the bar when <=1 account) */
+/* Balanced rows of equal-width cards: the script sets --cols from the card
+   count (balancedColumns in dashboard-logic.js: 5 cards -> 3 + 2, 7 -> 4 + 3)
+   and the shorter last row is centred, so no card stretches and every meter
+   has the same length. The defaults only shape the loading skeleton. */
+.account-bar{--cols:3;--acc-gap:10px;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--acc-gap);margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
+.account-bar>.acc-mini{flex:none;width:calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols) - .1px)}
+/* display:flex would defeat the hidden attribute (JS hides the bar when <=1 account) */
 .account-bar[hidden]{display:none}
 .acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;min-width:0;transition:all .15s}
 .acc-mini.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
@@ -398,6 +400,7 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
   .dashboard-page .chart-controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px}
   .dashboard-page .time-btn{min-height:44px;padding:0;font-size:.74rem}
   .dashboard-page .history-head .chart-controls{width:100%;padding:0}
+  .dashboard-page .account-bar{--cols:1}
   .dashboard-page .acc-toggle{min-height:44px;padding:0 14px}
 }
 @media(prefers-reduced-motion:reduce){

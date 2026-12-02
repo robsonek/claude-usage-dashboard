@@ -254,6 +254,30 @@ function idealLine(data, fallbackPeriodHours, activeOnly) {
     });
 }
 
+// ---- Account bar: balanced rows of equal-width cards ----
+
+// How many ~260px cards (10px gaps) fit a bar `width` px wide; at least one.
+const CARD_MIN_PX = 260;
+const CARD_GAP_PX = 10;
+function maxColumns(width) {
+    return Math.max(1, Math.floor((width + CARD_GAP_PX) / (CARD_MIN_PX + CARD_GAP_PX)));
+}
+
+// Columns for n cards: as few rows as fit, then as few columns as fill those
+// rows evenly (5 -> 3 + 2, 7 -> 4 + 3), so no last card sits alone.
+function balancedColumns(n, maxCols) {
+    const max = Math.max(1, maxCols || 1);
+    if (!n || n < 1) return 1;
+    const rows = Math.ceil(n / max);
+    return Math.ceil(n / rows);
+}
+
+// Active and disabled bars share one card width so meters stay comparable:
+// each bar is balanced on its own, and the wider column count wins.
+function accountGridColumns(counts, maxCols) {
+    return Math.max(1, ...counts.filter(n => n > 0).map(n => balancedColumns(n, maxCols)));
+}
+
 // ---- History charts: honest range and gaps ----
 
 // The x axis spans the whole selected range (now - range .. now), so a range
@@ -303,5 +327,6 @@ function hasPoints(data) {
 if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
-                       idealLine, capitalize, forecastRow, paceFraction, resetsCell, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
+                       idealLine, capitalize, forecastRow, paceFraction, resetsCell, maxColumns, balancedColumns,
+                       accountGridColumns, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
 }

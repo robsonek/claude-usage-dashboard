@@ -90,12 +90,22 @@ def test_model_card_says_no_current_limit(js):
     assert 'No per-model limit on this account' not in js
 
 
-# 3. Layout
-def test_account_bar_is_a_fixed_column_grid(css):
+# 3. Layout (revised by the owner: balanced rows of equal-width cards)
+def test_account_bar_balances_rows_of_equal_cards(css, js):
     bar = _rule(css, '.account-bar')
-    assert 'display:grid' in bar
-    assert 'grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))' in bar
-    assert 'flex:1 1 250px' not in css                      # cards no longer stretch to fill a row
+    assert 'display:flex' in bar and 'flex-wrap:wrap' in bar
+    assert 'justify-content:center' in bar                   # the shorter last row is centred
+    card = _rule(css, '.account-bar>.acc-mini')
+    assert 'width:calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols)' in card
+    assert 'flex:none' in card
+    assert 'flex:1 1 250px' not in css                       # cards no longer stretch to fill a row
+    assert "b.style.setProperty('--cols', String(cols))" in js
+    assert 'accountGridColumns(counts, maxColumns(width))' in js
+    body = js[js.index('function renderAccountBar()'):]
+    assert 'layoutAccountBars();' in body[:body.index('\n}\n')]
+    toggle = js[js.index('function toggleDisabledAccounts()'):]
+    assert 'layoutAccountBars();' in toggle[:toggle.index('\n}\n')]   # Show/Hide disabled
+    assert "window.addEventListener('resize', layoutAccountBars)" in js
 
 
 # 4. Clarify
