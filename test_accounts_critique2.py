@@ -1,0 +1,365 @@
+"""Accounts page critique, round 2 (2026-12-02).
+
+1. Every request of the page goes through accountRequest: no raw exception
+   text in a toast, writes whose answer is lost say the outcome is unknown,
+   error toasts stay until dismissed.
+2. Text that lived only in a tooltip (collector error, grant chip) opens on
+   keyboard focus or a tap.
+3. A one-line usage readout per active row on wide screens.
+4. Auto 5h's confirm starts on Cancel; the row menu reads Rename, Disable, Delete.
+
+Source and rendered-page checks; the page script's functions run under node.
+"""
+import os
+import re
+
+os.environ.setdefault('ALLOW_DEFAULT_CREDENTIALS', '1')
+
+from test_accounts_critique import (  # noqa: E402
+    ACCOUNTS, _cls, _func, _node, _phone_block, _read, _render, _row_buttons, _row_of, _rule,
+    _text, needs_node,
+)
+
+PAGE = 'templates/accounts.html'
+
+
+def _consts(src, *names):
+    """Top-level `const NAME = ...;` lines of the page script."""
+    out = []
+    for n in names:
+        m = re.search(r'^const ' + re.escape(n) + r' = [^\n]*', src, re.M)
+        assert m, n
+        out.append(m.group(0))
+    return '\n'.join(out)
+
+
+# ---- 1. One request helper; lost answers of writes are "unknown" ----
+
+_RESP = r"""
+function resp(status, body, redirected = false) {
+    return {ok: status >= 200 && status < 300, status, redirected,
+            json: async () => { if (body === undefined) throw new SyntaxError('Unexpected token <'); return body; }};
+}
+"""
+
+
+@needs_node
+def test_request_helper_reads_get_and_named_success_fields():
+    src = _func(_read(PAGE), 'accountRequest')
+    out = _node(src + _RESP, r"""
+(async () => {
+    const out = {calls: []};
+    const run = async (answer, url, params, opts) => {
+        global.fetch = async (u, init) => {
+            out.calls.push([u, init.method, init.body ? String(init.body) : null,
+                            (init.headers || {})['Content-Type'] || null]);
+            return answer();
+        };
+        return accountRequest(url, params, opts);
+    };
+    out.status = await run(() => resp(200, {status: {juniper: null}}), '/accounts/1/reset_status', null,
+                           {method: 'GET', expect: 'status'});
+    out.link = await run(() => resp(200, {authorize_url: 'https://x'}), '/accounts/add', {action: 'start'},
+                         {expect: 'authorize_url'});
+    out.noLink = await run(() => resp(200, {}), '/accounts/add', {action: 'start'}, {expect: 'authorize_url'});
+    out.claim = await run(() => resp(200, {ok: true, reset: true}), '/accounts/1/reset_limit',
+                          {grant_id: 'g1'}, {unsure: 'whether the reset was used'});
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    assert out['status'] == {'ok': True, 'data': {'status': {'juniper': None}}}
+    assert out['link'] == {'ok': True, 'data': {'authorize_url': 'https://x'}}
+    assert out['noLink']['ok'] is False
+    assert out['claim'] == {'ok': True, 'data': {'ok': True, 'reset': True}}
+    assert out['calls'][0] == ['/accounts/1/reset_status', 'GET', None, None]      # a read has no body
+    assert out['calls'][1] == ['/accounts/add', 'POST', 'action=start', 'application/x-www-form-urlencoded']
+    assert out['calls'][3] == ['/accounts/1/reset_limit', 'POST', 'grant_id=g1',
+                               'application/x-www-form-urlencoded']
+
+
+@needs_node
+def test_a_write_whose_answer_is_lost_says_the_outcome_is_unknown():
+    src = _func(_read(PAGE), 'accountRequest')
+    out = _node(src + _RESP, r"""
+const cases = {
+    network: () => { throw new TypeError('Failed to fetch'); },
+    bad502json: () => resp(502, {error: 'Could not reset the limit: reset claim failed: HTTPError: HTTP Error 503'}),
+    html502: () => resp(502, undefined),
+    html500: () => resp(500, undefined),
+    unconfirmed: () => resp(200, {}),
+    html200: () => resp(200, undefined),
+    missing: () => resp(404, {error: 'No such account.'}),
+    loginPage: () => resp(200, undefined, true),
+    rateLimited: () => resp(502, {error: 'Anthropic is rate-limiting usage requests for this account. '
+                                         + 'Wait a few minutes before trying again.', rate_limited: true}),
+};
+(async () => {
+    const out = {};
+    for (const [k, f] of Object.entries(cases)) {
+        global.fetch = async () => f();
+        out[k] = await accountRequest('/accounts/1/reset_limit', null, {unsure: 'whether the reset was used'});
+    }
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    unknown = "Couldn't confirm whether the reset was used ({}). Reload before retrying."
+    assert out['network'] == {'ok': False, 'lost': True,
+                              'error': unknown.format('no answer from the server')}
+    for k, code in (('bad502json', 502), ('html502', 502), ('html500', 500),
+                    ('unconfirmed', 200), ('html200', 200)):
+        assert out[k] == {'ok': False, 'lost': True, 'error': unknown.format(f'HTTP {code}')}, k
+    # Answers that prove nothing ran keep their own words.
+    assert out['missing'] == {'ok': False, 'error': 'No such account.'}
+    assert out['loginPage'] == {'ok': False,
+                                'error': 'Your login has expired. Reload the page and log in again.'}
+    # Anthropic refused a rate-limited claim: nothing was spent; the flag stops further sends.
+    assert out['rateLimited'] == {'ok': False, 'rateLimited': True,
+                                  'error': 'Anthropic is rate-limiting usage requests for this account. '
+                                           'Wait a few minutes before trying again.'}
+    for v in out.values():
+        assert 'SyntaxError' not in v['error'] and 'TypeError' not in v['error']
+        assert not v['error'].startswith('Error')
+
+
+@needs_node
+def test_a_read_keeps_the_servers_words_and_never_says_unknown():
+    src = _func(_read(PAGE), 'accountRequest')
+    out = _node(src + _RESP, r"""
+(async () => {
+    const out = {};
+    global.fetch = async () => resp(502, {error: 'Could not read reset status: usage request failed'});
+    out.api = await accountRequest('/accounts/1/reset_status', null, {method: 'GET', expect: 'status'});
+    global.fetch = async () => resp(500, undefined);
+    out.html = await accountRequest('/accounts/1/reset_status', null, {method: 'GET', expect: 'status'});
+    global.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    out.net = await accountRequest('/accounts/1/reset_status', null, {method: 'GET', expect: 'status'});
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    assert out['api'] == {'ok': False, 'error': 'Could not read reset status: usage request failed'}
+    assert out['html'] == {'ok': False, 'error': 'The server answered HTTP 500.'}
+    assert out['net'] == {'ok': False,
+                          'error': 'Could not reach the server. Check the connection and try again.'}
+
+
+def test_every_request_of_the_page_goes_through_the_helper():
+    src = _read(PAGE)
+    for name in ('startSession', 'resetLimit', 'startOAuth', 'completeOAuth'):
+        fn = _func(src, name)
+        assert 'accountRequest(' in fn, name
+        assert 'fetch(' not in fn, name                 # no second, unchecked request path
+        assert '.json()' not in fn, name
+        assert "'Error: '" not in fn and '`Error ' not in fn, name
+    # Outside the helper, the only fetch may be the usage readout's read of /api/accounts.
+    script = src[src.index('<script>'):]
+    helper = _func(src, 'accountRequest')
+    rest = script.replace(helper, '')
+    assert {m.group(0) for m in re.finditer(r'fetch\([^)]*\)', rest)} <= {"fetch('/api/accounts')"}
+
+
+def test_writes_name_what_may_have_happened():
+    src = _read(PAGE)
+    assert "unsure: `whether the 5h window started for ${name}`" in _func(src, 'startSession')
+    assert "unsure: `whether the reset was used on ${name}`" in _func(src, 'resetLimit')
+    assert "unsure: 'whether the account was added'" in _func(src, 'completeOAuth')
+    # Generate link and the status read only read or prepare: nothing to be unsure about.
+    assert 'unsure' not in _func(src, 'startOAuth')
+    status_read = _func(src, 'resetLimit')
+    status_read = status_read[status_read.index('/reset_status'):]
+    status_read = status_read[:status_read.index(');') + 2]
+    assert "{method: 'GET', expect: 'status'}" in status_read
+
+
+def _page_fns(*names):
+    src = _read(PAGE)
+    return '\n'.join(_func(src, n) for n in names)
+
+
+_STUBS = r"""
+const toasts = [];
+global.showToast = (m, v, o) => { toasts.push([m, v]); return {}; };
+global.dismissToast = () => {};
+global.accLabel = () => 'Robert';
+global.confirmDialog = async () => true;
+let answers = [];
+const requests = [];
+global.accountRequest = async (url, params, opts) => { requests.push([url, params, opts || null]); return answers.shift(); };
+"""
+
+
+@needs_node
+def test_start_5h_reports_unknown_outcomes_as_is_and_known_failures_with_the_account():
+    out = _node(_page_fns('startSession') + _STUBS, r"""
+(async () => {
+    const out = {};
+    answers = [{ok: false, lost: true, error: "Couldn't confirm whether the 5h window started for Robert (HTTP 502). Reload before retrying."}];
+    await startSession(1);
+    answers = [{ok: false, error: 'No such account.'}];
+    await startSession(1);
+    answers = [{ok: true, data: {ok: true, started: true, resets_at: null}}];
+    await startSession(1);
+    out.toasts = toasts; out.requests = requests;
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    errs = [t for t in out['toasts'] if t[1] == 'err']
+    assert errs == [
+        ["Couldn't confirm whether the 5h window started for Robert (HTTP 502). Reload before retrying.", 'err'],
+        ['Could not start a 5h window for Robert: No such account.', 'err'],
+    ]
+    assert out['toasts'][-1] == ['5h window started — reset time will appear after the next poll (~2 min).', 'ok']
+    assert out['requests'][0] == ['/accounts/1/start_session', None,
+                                  {'unsure': 'whether the 5h window started for Robert'}]
+
+
+@needs_node
+def test_limit_resets_report_failures_and_stop_after_a_rate_limit():
+    page = _read(PAGE)
+    src = '\n'.join([_consts(page, '_resetStatusCache', 'RESET_STATUS_TTL_MS', '_resetBlockedUntil',
+                             'RESET_BLOCK_MS'),
+                     _page_fns('noteResetRateLimit', 'groupResetGrants', 'resetLimit')])
+    out = _node(src + _STUBS, r"""
+const juniper = {status: {juniper: {available: true, eligible: true}, cedar: null, scoped_model: null}};
+(async () => {
+    const out = {};
+    // The status read is rate-limited: say so, and send nothing more for this account.
+    answers = [{ok: false, rateLimited: true, error: 'Anthropic is rate-limiting usage requests for this account. Wait a few minutes before trying again.'}];
+    await resetLimit(1);
+    out.blocked = _resetBlockedUntil.has(1);
+    await resetLimit(1);
+    out.afterBlock = requests.length;
+    // The claim's answer is lost: the toast says the outcome is unknown, word for word.
+    answers = [{ok: true, data: juniper},
+               {ok: false, lost: true, error: "Couldn't confirm whether the reset was used on Robert (HTTP 502). Reload before retrying."}];
+    await resetLimit(2);
+    // A known refusal says that no reset was used.
+    answers = [{ok: true, data: juniper}, {ok: false, error: 'No such account.'}];
+    await resetLimit(3);
+    out.toasts = toasts; out.requests = requests;
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    assert out['blocked'] is True and out['afterBlock'] == 1
+    errs = [t[0] for t in out['toasts'] if t[1] == 'err']
+    assert errs == [
+        'Anthropic is rate-limiting usage requests for this account. Wait a few minutes before trying again.',
+        "Couldn't confirm whether the reset was used on Robert (HTTP 502). Reload before retrying.",
+        'No reset was used on Robert: No such account.',
+    ]
+    infos = [t[0] for t in out['toasts'] if t[1] == 'info']
+    assert len(infos) == 1 and infos[0].endswith('Nothing was sent.')     # the blocked second click
+    assert out['requests'][1] == ['/accounts/2/reset_status', None, {'method': 'GET', 'expect': 'status'}]
+    assert out['requests'][2] == ['/accounts/2/reset_limit', None,
+                                  {'unsure': 'whether the reset was used on Robert'}]
+
+
+_FAKE_DOM = r"""
+class El {
+    constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {};
+                       this.listeners = {}; this.className = ''; this.textContent = ''; this.hidden = false;
+                       this.value = ''; this.dataset = {}; this.isConnected = true; this._html = '';
+                       this.classList = {add: () => {}, remove: () => {}}; }
+    set innerHTML(v) { this._html = v; if (v === '') this.children = []; }
+    get innerHTML() { return this._html; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    append(...c) { this.children.push(...c); }
+    appendChild(c) { this.children.push(c); return c; }
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+    remove() { this.isConnected = false; }
+    scrollIntoView() {}
+}
+const byId = {};
+global.document = {
+    getElementById: id => (byId[id] = byId[id] || new El('div')),
+    createElement: tag => new El(tag),
+    querySelector: () => new El('section'),
+};
+global.requestAnimationFrame = fn => fn();
+const timers = [];
+global.setTimeout = (fn, ms) => { timers.push(ms); return timers.length; };
+global.clearTimeout = () => {};
+"""
+
+
+@needs_node
+def test_generate_link_and_add_account_surface_their_errors():
+    out = _node(_page_fns('startOAuth', 'completeOAuth') + _FAKE_DOM + _STUBS + 'let authUrl = null;\n', r"""
+(async () => {
+    const out = {};
+    document.getElementById('oauth-step2').hidden = true;
+    answers = [{ok: false, error: 'TOKEN_ENCRYPTION_KEY is not set — tokens cannot be stored securely.'}];
+    await startOAuth();
+    out.step2HiddenAfterError = byId['oauth-step2'].hidden;
+    answers = [{ok: true, data: {authorize_url: 'https://claude.ai/oauth/authorize?x=1'}}];
+    await startOAuth();
+    out.link = byId['auth-link'].href;
+    document.getElementById('code-input').value = 'abc#st';
+    document.getElementById('label-input').value = 'Work';
+    answers = [{ok: false, error: 'Mismatched or missing state — start the authorization again.'}];
+    await completeOAuth();
+    answers = [{ok: false, lost: true, error: "Couldn't confirm whether the account was added (HTTP 502). Reload before retrying."}];
+    await completeOAuth();
+    out.toasts = toasts; out.requests = requests;
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    errs = [t[0] for t in out['toasts'] if t[1] == 'err']
+    assert errs == [
+        "Couldn't generate the link: TOKEN_ENCRYPTION_KEY is not set — tokens cannot be stored securely.",
+        "Couldn't add the account: Mismatched or missing state — start the authorization again.",
+        "Couldn't confirm whether the account was added (HTTP 502). Reload before retrying.",
+    ]
+    assert out['step2HiddenAfterError'] is True       # a failed link never opens step 2
+    assert out['link'] == 'https://claude.ai/oauth/authorize?x=1'
+    assert out['requests'][0] == ['/accounts/add', {'action': 'start'}, {'expect': 'authorize_url'}]
+    assert out['requests'][2] == ['/accounts/add', {'action': 'complete', 'code': 'abc#st', 'label': 'Work'},
+                                  {'expect': 'id', 'unsure': 'whether the account was added'}]
+    assert ['Adding account…', 'load'] in out['toasts']
+
+
+@needs_node
+def test_error_toasts_stay_until_dismissed_and_have_a_close_button():
+    page = _read(PAGE)
+    src = '\n'.join([_consts(page, 'TOAST_ICONS'), 'let _toastTimer = null;',
+                     _func(page, 'showToast'), _func(page, 'dismissToast')])
+    out = _node(_FAKE_DOM + src, r"""
+const host = document.getElementById('toast-host');
+const out = {};
+const closeOf = t => t.children.find(c => c.className === 't-close') || null;
+let t = showToast('Could not start a 5h window for Robert: No such account.', 'err');
+out.errTimers = timers.slice(); timers.length = 0;
+const close = closeOf(t);
+out.errClose = close && {tag: close.tagName, type: close.type, label: close.getAttribute('aria-label'),
+                         svgHidden: /aria-hidden="true"/.test(close.innerHTML)};
+t = showToast('Renamed Robert to Bob.', 'ok');
+out.okTimers = timers.slice(); timers.length = 0;
+out.okClose = !!closeOf(t);
+t = showToast('Checking reset availability…', 'load', {sticky: true});
+out.loadTimers = timers.slice(); timers.length = 0;
+out.loadClose = !!closeOf(t);
+t = showToast('Refreshing the session of r@x.com — sign in to EXACTLY this account.', 'info', {sticky: true});
+out.stickyInfoClose = !!closeOf(t);
+// A click on the close button bubbles to the toast, which dismisses itself.
+t = showToast('x', 'err');
+timers.length = 0;
+t.listeners.click.forEach(f => f());
+out.dismissTimers = timers.slice();
+process.stdout.write(JSON.stringify(out));
+""")
+    assert out['errTimers'] == []                     # no auto-dismiss for errors
+    assert out['errClose'] == {'tag': 'BUTTON', 'type': 'button', 'label': 'Dismiss', 'svgHidden': True}
+    assert out['okTimers'] == [4500] and out['okClose'] is False
+    assert out['loadTimers'] == [] and out['loadClose'] is False      # replaced by the outcome
+    assert out['stickyInfoClose'] is True
+    assert out['dismissTimers'] == [300]              # dismissToast's fade-out fallback ran
+
+
+def test_toast_close_button_is_styled_and_a_phone_touch_target():
+    css = _read('static/style.css')
+    rule = _rule(css, '.accounts-page .toast .t-close')
+    assert 'background:none' in rule and 'cursor:pointer' in rule
+    assert 'outline:2px solid var(--accent)' in _rule(css, '.accounts-page .toast .t-close:focus-visible')
+    block = _phone_block(css, '/* Toast close button')
+    tc = _rule(block, '.accounts-page .toast .t-close')
+    assert 'min-width:44px' in tc and 'min-height:44px' in tc
