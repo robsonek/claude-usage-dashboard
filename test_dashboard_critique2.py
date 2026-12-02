@@ -100,7 +100,9 @@ def test_account_bar_balances_rows_of_equal_cards(css, js):
     assert 'flex:none' in card
     assert 'flex:1 1 250px' not in css                       # cards no longer stretch to fill a row
     assert "b.style.setProperty('--cols', String(cols))" in js
-    assert 'accountGridColumns(counts, maxColumns(width))' in js
+    # each bar is balanced on its own (owner: 5 active stay 3 + 2 even with disabled shown)
+    assert 'balancedColumns(b.children.length, maxCols)' in js
+    assert 'accountGridColumns' not in js
     body = js[js.index('function renderAccountBar()'):]
     assert 'layoutAccountBars();' in body[:body.index('\n}\n')]
     toggle = js[js.index('function toggleDisabledAccounts()'):]

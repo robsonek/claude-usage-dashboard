@@ -272,12 +272,6 @@ function balancedColumns(n, maxCols) {
     return Math.ceil(n / rows);
 }
 
-// Active and disabled bars share one card width so meters stay comparable:
-// each bar is balanced on its own, and the wider column count wins.
-function accountGridColumns(counts, maxCols) {
-    return Math.max(1, ...counts.filter(n => n > 0).map(n => balancedColumns(n, maxCols)));
-}
-
 // ---- History charts: honest range and gaps ----
 
 // The x axis spans the whole selected range (now - range .. now), so a range
@@ -328,5 +322,5 @@ if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
                        idealLine, capitalize, forecastRow, paceFraction, resetsCell, maxColumns, balancedColumns,
-                       accountGridColumns, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
+                       xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
 }

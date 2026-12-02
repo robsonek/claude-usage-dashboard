@@ -270,7 +270,4 @@ def test_max_columns_that_fit_the_bar():
 
 def test_account_bars_share_one_card_width():
     # active and disabled bars: each balanced, the wider column count wins
-    assert js("L.accountGridColumns([5, 0], 4)") == 3
-    assert js("L.accountGridColumns([5, 2], 4)") == 3
-    assert js("L.accountGridColumns([4, 1], 4)") == 4
-    assert js("L.accountGridColumns([0, 0], 4)") == 1
+    assert js("typeof L.accountGridColumns") == 'undefined'   # bars are balanced separately
