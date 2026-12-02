@@ -175,10 +175,13 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 }
 
 /* Account bar on the dashboard (mini-card per account; hidden when ≤1 active) */
-.account-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
-/* display:flex would defeat the hidden attribute (JS hides the bar when <=1 account) */
+/* A grid, not a wrapping flex row: every card keeps the column width, so a
+   last card alone on its row never stretches full width. min() keeps one
+   column inside very narrow screens. */
+.account-bar{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:10px;margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
+/* display:grid would defeat the hidden attribute (JS hides the bar when <=1 account) */
 .account-bar[hidden]{display:none}
-.acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;flex:1 1 250px;min-width:0;transition:all .15s}
+.acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;min-width:0;transition:all .15s}
 .acc-mini:hover{border-color:var(--accent-border);color:var(--accent);transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.35)}
 .acc-mini.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
 .acc-mini-label{font-weight:600;font-size:.86rem;letter-spacing:.02em;display:flex;align-items:center;gap:8px}

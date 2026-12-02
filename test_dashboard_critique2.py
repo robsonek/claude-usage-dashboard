@@ -87,3 +87,11 @@ def test_empty_series_are_hidden_and_unlisted(js):
 def test_model_card_says_no_current_limit(js):
     assert "'No current per-model limit'" in js
     assert 'No per-model limit on this account' not in js
+
+
+# 3. Layout
+def test_account_bar_is_a_fixed_column_grid(css):
+    bar = _rule(css, '.account-bar')
+    assert 'display:grid' in bar
+    assert 'grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))' in bar
+    assert 'flex:1 1 250px' not in css                      # cards no longer stretch to fill a row
