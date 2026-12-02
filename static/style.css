@@ -197,8 +197,9 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-vdot.ok{background:var(--ok);box-shadow:0 0 7px var(--ok)}
 .acc-vdot.warning{background:var(--warn);box-shadow:0 0 7px var(--warn)}
 .acc-vdot.critical{background:var(--crit);box-shadow:0 0 7px var(--crit)}
-/* Blocked: meters visibly out of play (tracks dimmed, text stays readable) */
-.acc-mini.is-blocked .acc-mini-bar{opacity:.35}
+/* Blocked: the exhausted meter stays saturated; the others are out of play
+   (tracks dimmed, text stays readable) */
+.acc-mini-meter.is-dimmed .acc-mini-bar{opacity:.35}
 /* Disabled: desaturated, with its reading age on a visible line */
 .acc-mini.is-off .acc-vdot,.acc-mini.is-off .acc-mini-meter{filter:grayscale(1)}
 .acc-lastread{font-size:.68rem;color:var(--mid)}
@@ -233,6 +234,8 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-mini-meter .m-val.ok{color:var(--ok)}
 .acc-mini-meter .m-val.warning{color:var(--warn)}
 .acc-mini-meter .m-val.critical{color:var(--crit)}
+/* Rose on the selected card's cyan tint: --crit is 4.12:1 there, this is 5.63:1 */
+.acc-mini.active .acc-mini-meter .m-val.critical{color:#fb7185}
 /* Missing reading: empty hatched track and the words, never a full bar */
 .acc-mini-meter.no-reading .acc-mini-bar{background:repeating-linear-gradient(135deg,var(--panel-2) 0 3px,var(--border) 3px 6px)}
 .acc-mini-meter .m-val.m-none{width:103px;color:var(--label)}

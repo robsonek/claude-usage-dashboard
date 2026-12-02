@@ -126,7 +126,7 @@ def test_status_color_is_forecast_aware():
     # dot, meter and sentence); account meters escalate to forecast_severity.
     html = _dash()
     assert "limitVerdict" in html
-    assert "meterClass" in html
+    assert "limitSeverity" in html          # one severity function (round 2; was meterClass)
     assert "_forecast" in html
 
 

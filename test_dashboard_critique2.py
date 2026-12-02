@@ -1,0 +1,70 @@
+"""Markup, style and script markers for dashboard critique round 2 (2026-12-02).
+
+The pure logic is tested under node in test_dashboard_logic.py; these checks
+pin how the page wires it: one severity function for every limit colour,
+honest chart ranges and gaps, the account grid, the Runs out row, Even pace
+wording, focus restore and the History header controls.
+"""
+import os
+import re
+
+os.environ.setdefault('ALLOW_DEFAULT_CREDENTIALS', '1')
+
+import pytest
+
+import app as app_module
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _read(rel):
+    with open(os.path.join(BASE, rel), encoding='utf-8') as f:
+        return f.read()
+
+
+@pytest.fixture(scope='module')
+def page():
+    c = app_module.app.test_client()
+    with c.session_transaction() as sess:
+        sess['logged_in'] = True
+    r = c.get('/')
+    assert r.status_code == 200
+    return r.get_data(as_text=True)
+
+
+@pytest.fixture(scope='module')
+def js():
+    return _read('static/dashboard.js')
+
+
+@pytest.fixture(scope='module')
+def css():
+    return _read('static/style.css')
+
+
+def _rule(css, selector):
+    m = re.search(re.escape(selector) + r'\{([^}]*)\}', css)
+    assert m, selector
+    return m.group(1)
+
+
+# 1. Colour
+def test_every_limit_colour_comes_from_one_severity_function(js):
+    assert 'meterClass' not in js and 'levelClass' not in js
+    assert js.count('limitSeverity(') >= 1                  # account meters
+    assert 'limitVerdict(' in js                             # limit cards (cls = limitSeverity)
+    assert 'blockingLimit(' in js                            # same blocked rule on both
+
+
+def test_blocked_account_dims_only_the_other_meters(js, css):
+    assert "row.classList.add('is-dimmed')" in js
+    assert '.acc-mini-meter.is-dimmed .acc-mini-bar{opacity:' in css
+    assert '.acc-mini.is-blocked .acc-mini-bar' not in css   # no longer dims the binding meter
+
+
+def test_blocked_forecast_value_is_muted(js):
+    assert "!blocked ? 'at-reset-'" in js or "blocked ? ''" in js
+
+
+def test_active_card_rose_is_lighter(css):
+    assert 'color:#fb7185' in _rule(css, '.acc-mini.active .acc-mini-meter .m-val.critical')

@@ -1,7 +1,7 @@
 // Dashboard page: account switcher, one card per limit, history charts.
 // Pure helpers (time formats, verdicts, Target line) live in dashboard-logic.js,
-// loaded first: SEVERITY, capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
-// hoursUntil, levelClass, meterClass, limitName, limitVerdict,
+// loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
+// hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
 // accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
@@ -112,7 +112,9 @@ const METERS = [
 
 // One meter row: label, track with fill and pace tick, % used, time to reset.
 // A missing reading draws an empty hatched track and says so, never a bar.
-function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHours) {
+// Colour comes from limitSeverity, like the limit cards; `blocked` = another
+// limit is exhausted (rose fill, muted value).
+function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHours, blocked) {
     const row = el('span', 'acc-mini-meter');
     const track = el('span', 'acc-mini-bar');
     const fill = el('span', 'acc-mini-fill');
@@ -124,10 +126,13 @@ function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHou
         return row;
     }
     const used = Math.round(100 - remaining);
-    const cls = meterClass(used, forecast);
+    const hrsLeft = resetsAt ? hoursUntil(resetsAt) : null;
+    const cls = limitSeverity({ used: 100 - remaining, forecast, blocked,
+                                resetPassed: hrsLeft !== null && hrsLeft <= 0 });
     fill.classList.add(cls);
     fill.style.width = Math.max(0, Math.min(used, 100)) + '%';
-    const val = el('span', 'm-val ' + cls, `${used}%`);
+    // A blocked limit's own number is out of play: no colour on the value.
+    const val = el('span', 'm-val ' + (blocked ? 'none' : cls), `${used}%`);
     const eta = el('span', 'm-eta');
     if (resetsAt) {
         const hrs = hoursUntil(resetsAt);
@@ -220,10 +225,21 @@ function accountCard(a) {
         head.append(type);
     }
 
+    // Exhausted limits (and what they block) use the same rule as the limit cards.
+    const exhausted = {};
+    for (const m of METERS) {
+        const f = meterFields(a, m.key);
+        const hrs = f.resetsAt ? hoursUntil(f.resetsAt) : null;
+        exhausted[m.key] = f.remaining !== null && f.remaining !== undefined && f.remaining <= 0
+            && !(hrs !== null && hrs <= 0);
+    }
     const meters = METERS.map(m => {
         const f = meterFields(a, m.key);
         const row = accountMeter(m.label || capitalize(a.model_name) || 'Model', f.remaining,
-                                 f.forecast, f.resetsAt, f.start, m.period);
+                                 f.forecast, f.resetsAt, f.start, m.period,
+                                 blockingLimit(m.key, exhausted) !== null);
+        // Blocked account: the exhausted meter stays fully saturated, the others dim.
+        if (a.verdict === 'blocked' && !exhausted[m.key]) row.classList.add('is-dimmed');
         row.setAttribute('aria-hidden', 'true');
         return row;
     });
@@ -353,12 +369,12 @@ function isExhausted(q) {
 // An exhausted weekly (or model) limit blocks the account even while the
 // session limit has room, so the session card must not read as green.
 function blockerFor(key, limits) {
-    const candidates = key === 'session' ? ['weekly', 'model'] : key === 'model' ? ['weekly'] : [];
-    for (const other of candidates) {
-        const q = limits[API_KEY[other]];
-        if (isExhausted(q)) return { name: limitName(other, q.model), resetsAt: q.resets_at };
-    }
-    return null;
+    const exhausted = {};
+    for (const k of LIMIT_KEYS) exhausted[k] = isExhausted(limits[API_KEY[k]]);
+    const other = blockingLimit(key, exhausted);
+    if (!other) return null;
+    const q = limits[API_KEY[other]];
+    return { name: limitName(other, q.model), resetsAt: q.resets_at };
 }
 
 function renderLimitCards() {
@@ -373,7 +389,8 @@ function renderLimitCards() {
 }
 
 // Fill one limit card: verdict sentence, used %, meter, Trend / At reset /
-// Resets. Dot, meter and sentence share one state colour (State Triad Rule).
+// Resets. Dot, meter, sentence and values share one state colour from
+// limitSeverity (State Triad Rule).
 function setStatusCard(prefix, q, p, blockedBy) {
     const card = $('card-' + prefix);
     const bar = $(prefix + '-progress');
@@ -399,12 +416,10 @@ function setStatusCard(prefix, q, p, blockedBy) {
     }
     const used = usedOf(q);
     const v = limitVerdict({ used, resetsAt: q.resets_at, prediction: p, blockedBy });
-    const toReset = hoursUntil(q.resets_at);
-    const resetPassed = toReset !== null && toReset <= 0;
-    // No forecast state: the meter falls back to the usage level.
-    const state = v.cls !== 'none' ? v.cls : (used !== null && !resetPassed ? levelClass(used) : null);
+    const state = v.cls !== 'none' ? v.cls : null;
+    const blocked = !!blockedBy && v.text.startsWith('Blocked by');
     if (state) card.classList.add(state);
-    if (blockedBy && v.text.startsWith('Blocked by')) card.classList.add('is-blocked');
+    if (blocked) card.classList.add('is-blocked');
     verdict.className = 'verdict ' + v.cls;
     verdict.textContent = v.text;
     // The sentence is visually hidden on a card with a reading: the dot and the
@@ -421,7 +436,8 @@ function setStatusCard(prefix, q, p, blockedBy) {
     const atReset = $(prefix + '-at-reset');
     atReset.textContent = forecast && p.predicted_at_reset !== null
         ? `~${Math.round(p.predicted_at_reset)}%` : '--';
-    atReset.className = v.cls !== 'none' ? 'at-reset-' + v.cls : '';
+    // A blocked limit's forecast is out of play: muted, no colour.
+    atReset.className = v.cls !== 'none' && !blocked ? 'at-reset-' + v.cls : '';
     $(prefix + '-reset').textContent = q.resets_at ? fmtAbs(q.resets_at)
         : (prefix === 'session' ? 'not started' : '--');
     setStaleBadge(prefix, q);

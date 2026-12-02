@@ -5,7 +5,6 @@
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
                 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const SEVERITY = { ok: 0, warning: 1, critical: 2 };
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
@@ -85,17 +84,31 @@ function fmtAgo(ts, now) {
     return hrs < 48 ? `${hrs}h ago` : `${Math.floor(hrs / 24)}d ago`;
 }
 
-function levelClass(used) {
-    if (used >= 90) return 'critical';
-    if (used >= 70) return 'warning';
-    return 'ok';
+// The one state colour for a limit ('critical' | 'warning' | 'ok' | 'none'),
+// shared by every dot, meter and value that describes it:
+//   rose    only when the limit is exhausted, or another limit blocks the account;
+//   amber   when it is forecast to run out before its reset (any lead) or is
+//           tight (<= 20% remaining);
+//   emerald when the forecast says it lasts to the reset;
+//   grey    with no forecast and room left, or once the reset is due.
+// `forecast` is the backend forecast_severity: 'warning' and 'critical' both
+// mean "runs out early" here ('critical' only grades how early).
+const TIGHT_USED_PCT = 80;
+function limitSeverity({ used, forecast, blocked, resetPassed }) {
+    if (used === null || used === undefined || !isFinite(used)) return 'none';
+    if (resetPassed) return 'none';
+    if (used >= 100 || blocked) return 'critical';
+    if (forecast === 'warning' || forecast === 'critical') return 'warning';
+    if (used >= TIGHT_USED_PCT) return 'warning';
+    return forecast === 'ok' ? 'ok' : 'none';
 }
 
-// Account-card meters: usage level, escalated to the limit's graded forecast
-// (critical = runs out early, warning = runs out late), as on the limit cards.
-function meterClass(used, forecast) {
-    const cls = levelClass(used);
-    return forecast && SEVERITY[forecast] > SEVERITY[cls] ? forecast : cls;
+// An exhausted weekly (or model) limit blocks the account even while the
+// session limit has room. `exhausted` = {weekly, session, model} booleans;
+// returns the key of the limit blocking `key`, or null.
+function blockingLimit(key, exhausted) {
+    const candidates = key === 'session' ? ['weekly', 'model'] : key === 'model' ? ['weekly'] : [];
+    return candidates.find(k => exhausted && exhausted[k]) || null;
 }
 
 function limitName(key, modelName) {
@@ -104,7 +117,7 @@ function limitName(key, modelName) {
 }
 
 // The one sentence a limit card leads with, and its state colour
-// ('critical' | 'warning' | 'ok' | 'none'). `used` is the status reading;
+// (limitSeverity: 'critical' | 'warning' | 'ok' | 'none'). `used` is the status reading;
 // `blockedBy` = {name, resetsAt} when another limit is exhausted.
 function limitVerdict({ used, resetsAt, prediction, blockedBy, now }) {
     now = now || new Date();
@@ -114,28 +127,31 @@ function limitVerdict({ used, resetsAt, prediction, blockedBy, now }) {
     }
     const toReset = hoursUntil(resetsAt, now);
     const resetPassed = toReset !== null && toReset <= 0;
+    const usable = !!(p && !p.low_confidence && !p.stale_data && p.forecast_severity);
+    const cls = limitSeverity({ used, forecast: usable ? p.forecast_severity : null,
+                                blocked: !!blockedBy, resetPassed });
     if (used >= 100 && !resetPassed) {
-        return { cls: 'critical',
+        return { cls,
                  text: toReset === null ? 'Limit reached' : `Limit reached · resets in ${fmtRel(toReset)}` };
     }
     if (blockedBy) {
-        return { cls: 'critical', text: `Blocked by ${blockedBy.name} · resets ${fmtAbs(blockedBy.resetsAt, now)}` };
+        return { cls, text: `Blocked by ${blockedBy.name} · resets ${fmtAbs(blockedBy.resetsAt, now)}` };
     }
     if (resetPassed) {
-        return { cls: 'none', text: 'Reset due — waiting for the next reading' };
+        return { cls, text: 'Reset due — waiting for the next reading' };
     }
     if (used <= 0 && toReset === null) {
-        return { cls: 'none', text: 'No active window — starts on first use' };
+        return { cls, text: 'No active window — starts on first use' };
     }
-    if (!p || p.low_confidence || p.stale_data || !p.forecast_severity) {
-        return { cls: 'none', text: 'Not enough data for a forecast yet' };
+    if (!usable) {
+        return { cls, text: 'Not enough data for a forecast yet' };
     }
     if (p.runs_out_before_reset) {
-        return { cls: p.forecast_severity,
+        return { cls,
                  text: `Runs out ~${fmtRel(p.hours_early)} before reset (${fmtAbs(p.runs_out_at, now)})` };
     }
     const spare = Math.max(0, Math.round(100 - p.predicted_at_reset));
-    return { cls: 'ok', text: `Lasts to reset · ~${spare}% to spare` };
+    return { cls, text: `Lasts to reset · ~${spare}% to spare` };
 }
 
 // Why an account is "best now". Only promise that every limit lasts to its reset
@@ -200,6 +216,6 @@ function idealLine(data, fallbackPeriodHours, activeOnly) {
 
 if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
-                       levelClass, meterClass, limitName, limitVerdict, accountVerdictLine,
-                       idealLine, capitalize, SEVERITY };
+                       limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
+                       idealLine, capitalize };
 }

@@ -58,7 +58,7 @@ def test_runs_out_verdicts_are_graded():
     early = _verdict(50, '2026-12-05T16:00:00Z',
                      "{runs_out_before_reset: true, forecast_severity: 'critical', "
                      "hours_early: 50, runs_out_at: '2026-12-03T14:00:00Z', predicted_at_reset: 150}")
-    assert early['cls'] == 'critical'
+    assert early['cls'] == 'warning'          # run-out is amber at any lead (round 2)
     assert early['text'] == 'Runs out ~2d 2h before reset (Thu 3 Dec, 14:00)'
     late = _verdict(90, '2026-12-02T00:00:00Z',
                     "{runs_out_before_reset: true, forecast_severity: 'warning', "
@@ -123,3 +123,47 @@ def test_best_now_note_only_promises_what_forecasts_support():
     early = ("{weekly_remaining: 80, weekly_forecast: 'critical', session_remaining: 70, session_forecast: 'ok', "
              "early_limit: 'weekly', early_hours: 18}")
     assert js(f"L.bestNowNote({early})") == 'best now: most headroom'
+
+
+# ---- Critique round 2 (2026-12-02) ----
+
+def _sev(args):
+    return js(f"L.limitSeverity({args})")
+
+
+def test_severity_rose_only_when_exhausted_or_blocked():
+    assert _sev("{used: 100}") == 'critical'
+    assert _sev("{used: 104, forecast: 'critical'}") == 'critical'
+    assert _sev("{used: 18, forecast: 'ok', blocked: true}") == 'critical'
+    # A forecast run-out is amber at any lead, never rose (backend 'critical'
+    # only grades how early it runs out).
+    assert _sev("{used: 40, forecast: 'critical'}") == 'warning'
+    assert _sev("{used: 40, forecast: 'warning'}") == 'warning'
+
+
+def test_severity_tight_lasting_and_unknown():
+    assert _sev("{used: 80, forecast: 'ok'}") == 'warning'     # <= 20% remaining is tight
+    assert _sev("{used: 85}") == 'warning'                     # tight even without a forecast
+    assert _sev("{used: 79.6, forecast: 'ok'}") == 'ok'
+    assert _sev("{used: 30}") == 'none'                         # no forecast, not tight: grey
+    assert _sev("{used: 30, forecast: null}") == 'none'
+    assert _sev("{used: null, forecast: 'ok'}") == 'none'
+    assert _sev("{used: 100, resetPassed: true}") == 'none'     # reset due: waiting for a reading
+
+
+def test_blocking_limit_rule():
+    assert js("L.blockingLimit('session', {weekly: true})") == 'weekly'
+    assert js("L.blockingLimit('session', {model: true})") == 'model'
+    assert js("L.blockingLimit('model', {weekly: true})") == 'weekly'
+    assert js("L.blockingLimit('weekly', {session: true, model: true})") is None
+    assert js("L.blockingLimit('session', {session: true})") is None
+
+
+def test_limit_verdict_colour_follows_severity():
+    # Not enough data, but tight: amber, like the dot and meter.
+    v = _verdict(85, '2026-12-03T14:00:00Z', "{low_confidence: true}")
+    assert v == {'cls': 'warning', 'text': 'Not enough data for a forecast yet'}
+    # Blocked by another limit: rose sentence (the account is blocked).
+    b = _verdict(18, '2026-12-01T14:00:00Z', "{runs_out_before_reset: false, forecast_severity: 'ok', predicted_at_reset: 30}",
+                 "{name: 'weekly', resetsAt: '2026-12-04T01:00:00Z'}")
+    assert b['cls'] == 'critical'
