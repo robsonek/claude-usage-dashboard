@@ -74,7 +74,8 @@ def test_accounts_page_renders_toggle_and_status(client):
     html = client.get('/accounts').get_data(as_text=True)
     assert 'Auto 5h: on' in html
     assert 'auto-on' in html
-    assert 'data-ok-at=' in html
+    assert 'data-auto-at=' in html
+    assert 'class="acc-auto"' not in html   # healthy state: tooltip only, no extra line
 
 
 def test_accounts_page_shows_disable_reason(client):
@@ -120,7 +121,7 @@ def test_panel_shows_global_hold_line(client):
     line = _status_line(html)
     assert line.startswith('auto: all accounts paused until ')
     assert line.endswith(' (HTTP 429 rate_limit_error on account 7)')
-    assert f'data-global-until="{until.isoformat(timespec="seconds")}"' in html
+    assert f'datetime="{until.isoformat(timespec="seconds")}"' in html
 
 
 def test_panel_own_hold_wins_over_global_hold(client):
@@ -141,8 +142,9 @@ def test_panel_ignores_global_hold_in_the_past(client):
     db.set_auto_prime_enabled(a, True)
     db.set_auto_prime_global_hold(datetime.now(timezone.utc) - timedelta(minutes=1),
                                   'HTTP 429 on account 9')
-    line = _status_line(client.get('/accounts').get_data(as_text=True))
-    assert line == 'auto: on — starts the next window when this one ends'
+    html = client.get('/accounts').get_data(as_text=True)
+    assert 'class="acc-auto"' not in html
+    assert 'title="Auto 5h is on. It starts the next 5-hour window as soon as this one ends."' in html
 
 
 def test_panel_global_hold_not_shown_for_disabled_account(client):
@@ -158,10 +160,12 @@ def test_panel_shows_last_start_after_a_send(client):
     db = app_module._db
     a = _add(db)
     db.set_auto_prime_enabled(a, True)
-    db.record_auto_prime_sent(a, datetime.now(timezone.utc) - timedelta(minutes=40))
-    line = _status_line(client.get('/accounts').get_data(as_text=True))
-    assert line.startswith('auto: last start ')
-    assert line.endswith(' UTC')
+    sent = (datetime.now(timezone.utc) - timedelta(minutes=40)).replace(microsecond=0)
+    db.record_auto_prime_sent(a, sent)
+    html = client.get('/accounts').get_data(as_text=True)
+    assert 'class="acc-auto"' not in html
+    assert f'data-auto-at="{sent.isoformat()}"' in html
+    assert f'Last start: {sent.strftime("%Y-%m-%d %H:%M")} UTC.' in html
 
 
 # ---- F6: failing state after the hold passed ----
@@ -197,13 +201,15 @@ _ISO_SECONDS = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$')
 def test_time_attributes_have_no_microseconds(client):
     db = app_module._db
     a = _add(db)
-    db.set_auto_prime_enabled(a, True)
+    b = db.add_or_update_account(label='b', email='b@x.com', account_type='max',
+                                 access_token='AT', refresh_token='RT', expires_at=FAR)
     now = datetime.now(timezone.utc).replace(microsecond=123456)
-    db.record_auto_prime_sent(a, now - timedelta(hours=6))
-    db.record_auto_prime_soft_failure(a, now + timedelta(minutes=5), 'HTTP 529')
-    db.set_auto_prime_global_hold(now + timedelta(minutes=30), 'HTTP 429 on account 9')
+    db.set_auto_prime_enabled(a, True)
+    db.record_auto_prime_sent(a, now - timedelta(hours=6))          # a: last start
+    db.set_auto_prime_enabled(b, True)
+    db.record_auto_prime_soft_failure(b, now + timedelta(minutes=5), 'HTTP 529')  # b: hold
     html = client.get('/accounts').get_data(as_text=True)
-    for attr in ('data-ok-at', 'data-hold-until', 'data-global-until', 'datetime'):
+    for attr in ('data-auto-at', 'datetime'):
         values = re.findall(rf'\b{attr}="([^"]*)"', html)
         assert values, attr
         for value in values:
@@ -219,3 +225,27 @@ def test_enable_dialog_mentions_terms_risk():
     body = src[start:src.index('confirmLabel', start)]
     assert ("to start the next one. Automated use of a subscription account may "
             "break Anthropic\\'s terms.'") in body
+
+
+# ---- layout: problem chip sits with the account badges, toggle next to Start 5h ----
+
+def test_problem_chip_sits_before_the_action_buttons(client):
+    db = app_module._db
+    a = _add(db)
+    db.disable_auto_prime(a, 'Disabled: HTTP 403')
+    html = client.get('/accounts').get_data(as_text=True)
+    row = html[html.index('class="account-row"'):]
+    assert row.index('class="acc-auto"') < row.index('class="acc-actions"')
+
+
+def test_auto_toggle_is_next_to_start_5h():
+    with open(os.path.join(BASE, 'templates/accounts.html'), encoding='utf-8') as f:
+        src = f.read()
+    start = src.index('>Start 5h</button>')
+    assert src.index('auto-toggle', start) < src.index('>Limit resets</button>', start)
+
+
+def test_accounts_stylesheet_is_cache_busted_by_version():
+    with open(os.path.join(BASE, 'templates/accounts.html'), encoding='utf-8') as f:
+        src = f.read()
+    assert "filename='style.css') }}?v={{ version }}" in src

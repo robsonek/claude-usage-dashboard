@@ -317,7 +317,14 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 
 /* Auto 5h toggle + status line (accounts page) */
 .acc-actions button.auto-toggle.auto-on{border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent)}
-.acc-auto{flex-basis:100%;text-align:right;font-family:var(--mono);font-size:.72rem;color:var(--label);overflow-wrap:anywhere}
+/* Same width on and off: room for "Auto 5h: off" (12 mono chars) + padding + border. */
+.acc-actions button.auto-toggle{min-width:calc(12ch + 24px);box-sizing:border-box}
+/* Shown only when Auto 5h needs attention; same chip shape as .acc-age.warn. */
+.acc-auto{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;color:var(--warn);border:1px solid rgba(251,191,36,.35);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34ch}
 @media(max-width:600px){
-  .acc-auto{grid-column:1/-1;text-align:left}
+  .acc-auto{grid-column:2/-1;justify-self:start;max-width:100%}
 }
+
+/* Grant-age chip on the same line as the account name. */
+.acc-name-line{display:flex;align-items:center;gap:8px;min-width:0}
+.acc-name-line .acc-age{padding:1px 7px}

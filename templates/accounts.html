@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Accounts · Claude Usage</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
 </head>
 <body>
 <div class="dashboard accounts-page">
@@ -30,27 +30,56 @@
     <section class="accounts-panel" id="accounts-list">
         {% for a in accounts %}
         <div class="account-row" data-id="{{ a.id }}">
+            {% set auto = a.get('auto') %}
+            {% set auto_on = auto and auto.enabled %}
+            {% set st = (a.get('auto_status') or {'kind': 'on'}) if auto_on else none %}
             <span class="acc-dot {{ 'warn' if a.needs_reauth else ('on' if a.is_active else 'off') }}"></span>
             <div class="acc-id">
-                <span class="acc-label">{{ a.label }}</span>
+                <span class="acc-name-line">
+                    <span class="acc-label">{{ a.label }}</span>
+                    {% if a.get('grant_age_days') is not none %}
+                    <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}"
+                          title="Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.">grant {{ a.grant_age_days }}d</span>
+                    {% endif %}
+                </span>
                 <span class="acc-email">{{ a.email or '—' }}</span>
             </div>
             <span class="acc-type">{{ a.account_type or '?' }}</span>
-            {% if a.get('grant_age_days') is not none %}
-            <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}"
-                  title="Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.">grant {{ a.grant_age_days }}d</span>
-            {% endif %}
             {% if a.needs_reauth %}
             <span class="acc-reauth" title="Polling is paused after {{ a.auth_failures }} consecutive invalid_grant failures (grant expired or revoked). Click Refresh session to re-authorize.">⛔ Re-auth required</span>
+            {% endif %}
+            {#- Auto 5h: a chip only when something needs attention; the healthy
+                state lives in the toggle's tooltip so the row keeps its height. -#}
+            {% if a.is_active and auto_on and st.kind in ('hold', 'global', 'retrying') %}
+            <span class="acc-auto">
+            {%- if st.kind in ('hold', 'global') -%}
+            {%- set at_html -%}<time class="auto-time" datetime="{{ st.at.isoformat(timespec='seconds') }}">{{ st.at.strftime('%Y-%m-%d %H:%M') }} UTC</time>{%- endset -%}
+            {%- endif -%}
+            {%- if st.kind == 'hold' -%}
+            auto: waiting after error until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
+            {%- elif st.kind == 'global' -%}
+            auto: all accounts paused until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
+            {%- else -%}
+            auto: retrying after error ({{ st.detail }})
+            {%- endif -%}</span>
+            {% elif a.is_active and auto and not auto_on and auto.last_error %}
+            <span class="acc-auto">auto: {{ auto.last_error }}</span>
             {% endif %}
             {% if a.last_error %}<span class="acc-error" title="{{ a.last_error }}">⚠ {{ a.last_error|truncate(70, True) }}</span>{% endif %}
             <span class="acc-actions">
                 {% if a.is_active %}
                 <button class="primer" onclick="startSession({{ a.id }})">Start 5h</button>
+                {%- if not auto_on %}
+                {% set auto_title = 'Auto 5h is off. Turn it on to start each 5-hour window automatically.' %}
+                {%- elif st.kind in ('hold', 'global', 'retrying') %}
+                {% set auto_title = 'Auto 5h is on but waiting — see the note next to the account name.' %}
+                {%- elif st.kind == 'last_start' %}
+                {% set auto_title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends. Last start: ' ~ st.at.strftime('%Y-%m-%d %H:%M') ~ ' UTC.' %}
+                {%- else %}
+                {% set auto_title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends.' %}
+                {%- endif %}
+                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}"{% if auto_on and st.kind == 'last_start' %} data-auto-at="{{ st.at.isoformat(timespec='seconds') }}"{% endif %} title="{{ auto_title }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
                 <button class="primer" onclick="resetLimit({{ a.id }})">Limit resets</button>
-                {% set auto = a.get('auto') %}
-                {% set auto_on = auto and auto.enabled %}
-                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
                 {% endif %}
                 <button class="reauth" data-email="{{ a.email }}" data-label="{{ a.label }}">Refresh session</button>
                 {% if a.is_active %}
@@ -60,31 +89,6 @@
                 {% endif %}
                 <button class="rename-btn" data-id="{{ a.id }}" data-label="{{ a.label }}">Rename</button>
                 <button class="danger" onclick="delAcc({{ a.id }})">Delete</button>
-                {% if a.is_active and auto %}
-                {% if auto.enabled %}
-                {% set st = a.get('auto_status') or {'kind': 'on'} %}
-                <span class="acc-auto"
-                      data-ok-at="{{ auto.last_ok_at.isoformat(timespec='seconds') if auto.last_ok_at else '' }}"
-                      data-hold-until="{{ auto.hold_until.isoformat(timespec='seconds') if auto.hold_until else '' }}"
-                      data-global-until="{{ global_hold[0].isoformat(timespec='seconds') if global_hold else '' }}">
-                {%- if st.kind in ('hold', 'global', 'last_start') -%}
-                {%- set at_html -%}<time class="auto-time" datetime="{{ st.at.isoformat(timespec='seconds') }}">{{ st.at.strftime('%Y-%m-%d %H:%M') }} UTC</time>{%- endset -%}
-                {%- endif -%}
-                {%- if st.kind == 'hold' -%}
-                auto: waiting after error until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
-                {%- elif st.kind == 'global' -%}
-                auto: all accounts paused until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
-                {%- elif st.kind == 'retrying' -%}
-                auto: retrying after error ({{ st.detail }})
-                {%- elif st.kind == 'last_start' -%}
-                auto: last start {{ at_html }}
-                {%- else -%}
-                auto: on — starts the next window when this one ends
-                {%- endif -%}</span>
-                {% elif auto.last_error %}
-                <span class="acc-auto">auto: {{ auto.last_error }}</span>
-                {% endif %}
-                {% endif %}
             </span>
         </div>
         {% else %}
@@ -724,6 +728,13 @@ function fmtAutoTime(iso) {
 }
 document.querySelectorAll('.acc-auto time.auto-time').forEach(t => {
     t.textContent = fmtAutoTime(t.getAttribute('datetime'));
+});
+// The chip may be cut short on narrow rows; its tooltip carries the full text.
+document.querySelectorAll('.acc-auto').forEach(el => { el.title = el.textContent.trim(); });
+// Healthy state: the toggle's tooltip names the last start in local time.
+document.querySelectorAll('.auto-toggle[data-auto-at]').forEach(btn => {
+    btn.title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends. '
+        + 'Last start: ' + fmtAutoTime(btn.dataset.autoAt) + '.';
 });
 </script>
 </body>
