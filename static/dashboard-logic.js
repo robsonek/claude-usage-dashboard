@@ -302,6 +302,24 @@ function gapLimit(hours) {
     return Math.max(MIN_GAP_MS, 3 * step);
 }
 
+// Session at long ranges: one peak (max %) per calendar day instead of ~5h
+// ramps piling into a solid band. Each peak sits at its day's local midnight;
+// with `minMs` (the x axis' lower bound) a partial first day's peak sits at
+// that bound instead, so it is not drawn before the range starts.
+function dailyPeakEnvelope(data, minMs) {
+    const peak = new Map();
+    for (const p of data) {
+        const d = new Date(p.x);
+        d.setHours(0, 0, 0, 0);
+        const key = d.getTime();
+        const prev = peak.get(key);
+        if (prev === undefined || p.y > prev) peak.set(key, p.y);
+    }
+    const lo = Number.isFinite(minMs) ? minMs : -Infinity;
+    return Array.from(peak.keys()).sort((a, b) => a - b)
+        .map(k => ({ x: new Date(Math.max(k, lo)), y: peak.get(k) }));
+}
+
 // Daily peaks: any calendar day without data breaks the line (36h leaves
 // room for 23h/25h DST days).
 const DAILY_GAP_MS = 36 * 3600000;
@@ -329,5 +347,5 @@ if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
                        idealLine, capitalize, forecastRow, paceFraction, resetsCell, maxColumns, balancedColumns,
-                       xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
+                       xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, dailyPeakEnvelope };
 }

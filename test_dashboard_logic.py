@@ -302,3 +302,16 @@ def test_blocked_wins_over_a_passed_reset():
     assert _sev("{used: 100, resetPassed: true}") == 'none'      # unblocked: still grey
     v = _verdict(30, '2026-12-01T11:00:00Z', 'null', "{name: 'weekly', resetsAt: '2026-12-04T01:00:00Z'}")
     assert v == {'cls': 'critical', 'text': 'Blocked by weekly · resets Fri 4 Dec, 01:00'}
+
+
+def test_daily_peak_of_a_partial_first_day_stays_in_range():
+    """Greptile on PR #4: a day's peak sits at its midnight, so the partial first
+    day of a 1m/2m range landed before the x axis' lower bound (now - range)."""
+    data = ("[{x: new Date('2026-11-01T13:00:00Z'), y: 10}, {x: new Date('2026-11-01T20:00:00Z'), y: 30},"
+            " {x: new Date('2026-11-02T03:00:00Z'), y: 20}, {x: new Date('2026-11-02T08:00:00Z'), y: 25}]")
+    env = js(f"L.dailyPeakEnvelope({data}, L.xRange(720, NOW).min).map(p => [p.x.toISOString(), p.y])")
+    assert env == [['2026-11-01T12:00:00.000Z', 30],      # range start (now - 30d), not midnight
+                   ['2026-11-02T00:00:00.000Z', 25]]      # full days keep their midnight
+    # without a range start: every peak at its midnight, as before
+    assert js(f"L.dailyPeakEnvelope({data}).map(p => p.x.toISOString())") == \
+        ['2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z']

@@ -3,7 +3,7 @@
 // loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
 // hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
 // maxColumns, balancedColumns,
-// xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, paceFraction, resetsCell,
+// xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, dailyPeakEnvelope, paceFraction, resetsCell,
 // accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
@@ -627,20 +627,6 @@ function extractResetMarkers(data) {
     return out;
 }
 
-// Session at long ranges: one peak (max %) per calendar day instead of ~5h
-// ramps piling into a solid band.
-function dailyPeakEnvelope(data) {
-    const peak = new Map();
-    for (const p of data) {
-        const d = new Date(p.x);
-        d.setHours(0, 0, 0, 0);
-        const key = d.getTime();
-        const prev = peak.get(key);
-        if (prev === undefined || p.y > prev) peak.set(key, p.y);
-    }
-    return Array.from(peak.keys()).sort((a, b) => a - b).map(k => ({ x: new Date(k), y: peak.get(k) }));
-}
-
 // Hide segments that cross a period boundary, so neither line draws a
 // vertical drop across a reset (Usage is filled: hide the fill too).
 const targetSegment = {
@@ -797,6 +783,7 @@ function applyTimeRange(hours) {
         chart.options.scales.x.min = min;
         chart.options.scales.x.max = max;
     }
+    return { min, max };
 }
 
 // A series with its gaps broken (null points where readings are missing).
@@ -827,7 +814,7 @@ async function updateCharts(hours = null) {
         setFailed('history', true, error);       // keep the last drawn data
         return;
     }
-    applyTimeRange(currentTimeRange);
+    const range = applyTimeRange(currentTimeRange);
     const noModel = currentLimits !== null && !(currentLimits || {}).model_specific;
     const emptyText = 'No readings in this range';
 
@@ -839,8 +826,9 @@ async function updateCharts(hours = null) {
     const session = seriesOf(history, 'session');
     charts.session.data.datasets[0].label = currentTimeRange >= 720 ? 'Daily peak' : 'Usage';
     if (currentTimeRange >= 720) {
-        // Days without data break the peak line instead of a diagonal across them.
-        setChart('session', breakGaps(dailyPeakEnvelope(session), DAILY_GAP_MS), [], [], emptyText);
+        // Days without data break the peak line instead of a diagonal across them;
+        // the partial first day's peak sits at the range start, inside the axis.
+        setChart('session', breakGaps(dailyPeakEnvelope(session, range.min), DAILY_GAP_MS), [], [], emptyText);
     } else {
         const gapped = withGaps(session);
         setChart('session', gapped, idealLine(gapped, 5, true), extractResetMarkers(session), emptyText);
