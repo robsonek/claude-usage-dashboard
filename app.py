@@ -420,13 +420,16 @@ def _auto_status(auto, global_hold, now):
 
     Returns {'kind', 'at', 'detail'}. Kinds, first match wins: 'hold' (own
     back-off hold not over), 'global' (the hold shared by all accounts not
-    over), 'last_start', 'on'. global_hold is (until, reason) or None.
+    over), 'retrying' (own hold over, last try failed), 'last_start', 'on'.
+    global_hold is (until, reason) or None.
     """
     hold = auto['hold_until']
     if hold is not None and hold > now:
         return {'kind': 'hold', 'at': hold, 'detail': auto['last_error']}
     if global_hold is not None and global_hold[0] > now:
         return {'kind': 'global', 'at': global_hold[0], 'detail': global_hold[1]}
+    if auto['soft_streak'] > 0 and auto['last_error']:
+        return {'kind': 'retrying', 'at': None, 'detail': auto['last_error']}
     if auto['last_ok_at'] is not None:
         return {'kind': 'last_start', 'at': auto['last_ok_at'], 'detail': None}
     return {'kind': 'on', 'at': None, 'detail': None}

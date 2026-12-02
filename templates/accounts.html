@@ -64,8 +64,8 @@
                 {% if auto.enabled %}
                 {% set st = a.get('auto_status') or {'kind': 'on'} %}
                 <span class="acc-auto" data-kind="{{ st.kind }}"
-                      data-ok-at="{{ auto.last_ok_at.isoformat() if auto.last_ok_at else '' }}"
-                      data-hold-until="{{ auto.hold_until.isoformat() if auto.hold_until else '' }}"
+                      data-ok-at="{{ auto.last_ok_at.isoformat(timespec='seconds') if auto.last_ok_at else '' }}"
+                      data-hold-until="{{ auto.hold_until.isoformat(timespec='seconds') if auto.hold_until else '' }}"
                       data-global-until="{{ global_hold[0].isoformat(timespec='seconds') if global_hold else '' }}">
                 {%- if st.kind in ('hold', 'global', 'last_start') -%}
                 {%- set at_html -%}<time class="auto-time" datetime="{{ st.at.isoformat(timespec='seconds') }}">{{ st.at.strftime('%Y-%m-%d %H:%M') }} UTC</time>{%- endset -%}
@@ -74,6 +74,8 @@
                 auto: waiting after error until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
                 {%- elif st.kind == 'global' -%}
                 auto: all accounts paused until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
+                {%- elif st.kind == 'retrying' -%}
+                auto: retrying after error ({{ st.detail }})
                 {%- elif st.kind == 'last_start' -%}
                 auto: last start {{ at_html }}
                 {%- else -%}
@@ -693,7 +695,7 @@ async function toggleAuto(btn) {
     if (turnOn) {
         const ok = await confirmDialog({
             title: 'Turn on Auto 5h?',
-            body: 'Whenever this account\'s 5-hour window ends, the collector sends one short, randomly drawn prompt to start the next one.',
+            body: 'Whenever this account\'s 5-hour window ends, the collector sends one short, randomly drawn prompt to start the next one. Automated use of a subscription account may break Anthropic\'s terms.',
             confirmLabel: 'Turn on', cancelLabel: 'Cancel'});
         if (!ok) return;
     }

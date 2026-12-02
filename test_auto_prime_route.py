@@ -162,3 +162,60 @@ def test_panel_shows_last_start_after_a_send(client):
     line = _status_line(client.get('/accounts').get_data(as_text=True))
     assert line.startswith('auto: last start ')
     assert line.endswith(' UTC')
+
+
+# ---- F6: failing state after the hold passed ----
+
+def test_panel_shows_retrying_after_hold_passed(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    now = datetime.now(timezone.utc)
+    db.record_auto_prime_sent(a, now - timedelta(hours=6))
+    db.record_auto_prime_soft_failure(a, now - timedelta(minutes=1),
+                                      'HTTP 529 overloaded_error')
+    line = _status_line(client.get('/accounts').get_data(as_text=True))
+    assert line == 'auto: retrying after error (HTTP 529 overloaded_error)'
+
+
+def test_panel_global_hold_wins_over_retrying(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    now = datetime.now(timezone.utc)
+    db.record_auto_prime_soft_failure(a, now - timedelta(minutes=1), 'HTTP 529')
+    db.set_auto_prime_global_hold(now + timedelta(minutes=10), 'HTTP 429 on account 9')
+    line = _status_line(client.get('/accounts').get_data(as_text=True))
+    assert line.startswith('auto: all accounts paused until ')
+
+
+# ---- F8: seconds precision in the time attributes ----
+
+_ISO_SECONDS = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$')
+
+
+def test_time_attributes_have_no_microseconds(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    now = datetime.now(timezone.utc).replace(microsecond=123456)
+    db.record_auto_prime_sent(a, now - timedelta(hours=6))
+    db.record_auto_prime_soft_failure(a, now + timedelta(minutes=5), 'HTTP 529')
+    db.set_auto_prime_global_hold(now + timedelta(minutes=30), 'HTTP 429 on account 9')
+    html = client.get('/accounts').get_data(as_text=True)
+    for attr in ('data-ok-at', 'data-hold-until', 'data-global-until', 'datetime'):
+        values = re.findall(rf'\b{attr}="([^"]*)"', html)
+        assert values, attr
+        for value in values:
+            assert _ISO_SECONDS.match(value), (attr, value)
+
+
+# ---- F9: risk sentence in the enable dialog ----
+
+def test_enable_dialog_mentions_terms_risk():
+    with open(os.path.join(BASE, 'templates/accounts.html'), encoding='utf-8') as f:
+        src = f.read()
+    start = src.index("title: 'Turn on Auto 5h?'")
+    body = src[start:src.index('confirmLabel', start)]
+    assert ("to start the next one. Automated use of a subscription account may "
+            "break Anthropic\\'s terms.'") in body
