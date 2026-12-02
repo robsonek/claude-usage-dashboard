@@ -45,6 +45,9 @@ UNCONFIRMED_LIMIT_S = 18000
 PROMPT_COOLDOWN_S = 86400
 # A 403 (possibly an IP-wide block) holds every account's automat this long.
 GLOBAL_HOLD_AFTER_403_S = 3600
+# A window that ended less than this long ago still counts as running (clock
+# skew and usage-endpoint lag around the boundary).
+WINDOW_END_MARGIN_S = 30
 
 REASON_UNCONFIRMED = 'Disabled: the message was accepted but no 5h window started.'
 # {} is the error text: 'HTTP 401' or 'HTTP 401 <error type>'.
@@ -119,14 +122,16 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
       1. automat off (or account gone)          -> off
       2. no 5h session quota in the response    -> no_session_data
       3. window running: confirm a pending send -> confirmed / active
+         (or it ended < WINDOW_END_MARGIN_S ago -> active)
       4. weekly limit used up                   -> weekly_exhausted
       5. back-off hold not over                 -> holding
       6. last accepted send < SETTLE_S ago      -> settling
       7. last send never showed a window        -> unconfirmed_disabled
       8. a transient error / 403 earlier in this
          run, or the shared hold not over       -> run_stopped
-      9. no free prompt                         -> pool_empty
-     10. send                                   -> sent / soft_error / disabled
+      9. access token about to expire           -> token_expiring
+     10. no free prompt                         -> pool_empty
+     11. send                                   -> sent / soft_error / disabled
     """
     if now is None:
         now = datetime.now(timezone.utc)
@@ -147,8 +152,14 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
     if primer._session_status(api)['active']:
         if state['unconfirmed']:
             db.confirm_auto_prime(acc_id)
-            return Outcome('confirmed')
+            return Outcome('confirmed', f'{tag} — window started (confirmed)')
         return Outcome('active')
+    # A window that ended only seconds ago is left alone until the next run.
+    session = next(q for q in quotas if q['type'] == 'session')
+    if session.get('resets_at'):
+        ended = datetime.fromisoformat(session['resets_at'].replace('Z', '+00:00'))
+        if ended > now - timedelta(seconds=WINDOW_END_MARGIN_S):
+            return Outcome('active')
 
     # 4. A used-up weekly limit would only answer 429; not an error.
     weekly = next((q for q in quotas if q['type'] == 'weekly'), None)
@@ -180,7 +191,13 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
     if global_hold is not None and global_hold[0] > now:
         return Outcome('run_stopped')
 
-    # 9. Draw a prompt (24 h lock across all accounts).
+    # 9. A token this close to expiry may die mid-request; the next poll
+    # refreshes it. No refresh here (the collector's poll owns that).
+    expires_at = account.get('expires_at')
+    if expires_at is not None and auf.needs_refresh_ms(expires_at):
+        return Outcome('token_expiring')
+
+    # 10. Draw a prompt (24 h lock across all accounts).
     index, release_at = claim_prompt(db, now.timestamp(), rng)
     if index is None:
         if run_state.pool_empty_logged:
@@ -191,7 +208,7 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
                        f'auto 5h: prompt pool empty (all {len(PROMPTS)} prompts used '
                        f'in the last 24 h); next one frees up at {_utc_text(release)}')
 
-    # 10. Send.
+    # 11. Send.
     return _send(db, account, index, state, run_state, now, tag)
 
 

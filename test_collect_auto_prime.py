@@ -1,4 +1,6 @@
 """Tests for the Auto 5h second phase of collect_all.run (offline)."""
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from cryptography.fernet import Fernet
 
@@ -115,3 +117,14 @@ def test_auto_off_by_default_sends_nothing(db, monkeypatch):
                         lambda *a, **kw: sent.append(1) or {})
     assert collect_all.run(db) == 0
     assert sent == []
+
+
+def test_confirmation_logged_as_info(db, monkeypatch, capsys):
+    a = _add(db, 'a@x.com')
+    db.set_auto_prime_enabled(a, True)
+    db.record_auto_prime_sent(a, datetime.now(timezone.utc) - timedelta(minutes=40))
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: _sample(FUTURE))
+    assert collect_all.run(db) == 0
+    err = capsys.readouterr().err
+    assert f'] auto 5h: account {a} — window started (confirmed)' in err
+    assert 'WARN: auto 5h' not in err

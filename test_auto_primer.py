@@ -825,3 +825,65 @@ def test_200_with_unparsable_body_counts_as_sent(db, monkeypatch):
     state = db.get_auto_prime_state(a)
     assert state['unconfirmed'] is True
     assert state['last_ok_at'] == NOW
+
+
+# ---- F4: window boundary margin ----
+# primer._session_status reads the real clock, so `now` here is the real time.
+
+def test_constant_window_end_margin():
+    assert auto_primer.WINDOW_END_MARGIN_S == 30
+
+
+def test_window_ended_10s_ago_counts_as_active(db, sender):
+    a = _add(db)
+    now = datetime.now(timezone.utc)
+    api = _sample((now - timedelta(seconds=10)).isoformat())
+    out = _run(db, a, api=api, now=now)
+    assert out == auto_primer.Outcome('active')
+    assert sender.calls == []
+    assert db.get_prompt_locks(0) == {}
+
+
+def test_window_ended_60s_ago_proceeds(db, sender):
+    a = _add(db)
+    now = datetime.now(timezone.utc)
+    api = _sample((now - timedelta(seconds=60)).isoformat())
+    out = _run(db, a, api=api, now=now)
+    assert out.kind == 'sent'
+    assert len(sender.calls) == 1
+
+
+# ---- F5: token about to expire ----
+
+def test_token_expiring_skips_without_side_effects(db, sender):
+    a = _add(db)
+    account = _account(db, a)
+    account['expires_at'] = 0
+    before = db.get_auto_prime_state(a)
+    out = auto_primer.maybe_prime(db, account, IDLE, auto_primer.RunState(), now=NOW,
+                                  rng=random.Random(1))
+    assert out == auto_primer.Outcome('token_expiring')
+    assert out.message is None
+    assert sender.calls == []
+    assert db.get_prompt_locks(0) == {}
+    assert db.get_auto_prime_state(a) == before
+    assert db.get_auto_prime_global_hold() is None
+
+
+def test_missing_expires_at_is_not_treated_as_expiring(db, sender):
+    a = _add(db)
+    account = _account(db, a)
+    del account['expires_at']
+    out = auto_primer.maybe_prime(db, account, IDLE, auto_primer.RunState(), now=NOW,
+                                  rng=random.Random(1))
+    assert out.kind == 'sent'
+
+
+# ---- F7: confirmation is logged ----
+
+def test_confirmed_has_info_message(db, sender):
+    a = _add(db)
+    db.record_auto_prime_sent(a, NOW - timedelta(minutes=3))
+    out = _run(db, a, api=ACTIVE)
+    assert out == auto_primer.Outcome(
+        'confirmed', f'auto 5h: account {a} — window started (confirmed)')
