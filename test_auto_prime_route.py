@@ -249,3 +249,21 @@ def test_accounts_stylesheet_is_cache_busted_by_version():
     with open(os.path.join(BASE, 'templates/accounts.html'), encoding='utf-8') as f:
         src = f.read()
     assert "filename='style.css') }}?v={{ version }}" in src
+
+
+# ---- Greptile on PR #2: the full reason must be reachable without a mouse ----
+
+def test_attention_chip_is_keyboard_focusable(client):
+    db = app_module._db
+    a = _add(db)
+    db.disable_auto_prime(a, 'Disabled: HTTP 401 — use Refresh session, then turn Auto 5h back on.')
+    html = client.get('/accounts').get_data(as_text=True)
+    assert '<span class="acc-auto" tabindex="0">' in html
+
+
+def test_attention_chip_shows_full_text_on_phone_and_on_focus():
+    with open(os.path.join(BASE, 'static/style.css'), encoding='utf-8') as f:
+        css = f.read()
+    assert '.acc-auto:hover,.acc-auto:focus{white-space:normal' in css
+    phone = css[css.index('@media(max-width:600px){\n  .acc-auto{'):]
+    assert 'white-space:normal' in phone[:phone.index('}')]

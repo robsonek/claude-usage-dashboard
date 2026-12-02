@@ -51,7 +51,7 @@
             {#- Auto 5h: a chip only when something needs attention; the healthy
                 state lives in the toggle's tooltip so the row keeps its height. -#}
             {% if a.is_active and auto_on and st.kind in ('hold', 'global', 'retrying') %}
-            <span class="acc-auto">
+            <span class="acc-auto" tabindex="0">
             {%- if st.kind in ('hold', 'global') -%}
             {%- set at_html -%}<time class="auto-time" datetime="{{ st.at.isoformat(timespec='seconds') }}">{{ st.at.strftime('%Y-%m-%d %H:%M') }} UTC</time>{%- endset -%}
             {%- endif -%}
@@ -63,7 +63,7 @@
             auto: retrying after error ({{ st.detail }})
             {%- endif -%}</span>
             {% elif a.is_active and auto and not auto_on and auto.last_error %}
-            <span class="acc-auto">auto: {{ auto.last_error }}</span>
+            <span class="acc-auto" tabindex="0">auto: {{ auto.last_error }}</span>
             {% endif %}
             {% if a.last_error %}<span class="acc-error" title="{{ a.last_error }}">⚠ {{ a.last_error|truncate(70, True) }}</span>{% endif %}
             <span class="acc-actions">
