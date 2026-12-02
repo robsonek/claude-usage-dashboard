@@ -5,7 +5,7 @@
    error toasts stay until dismissed.
 2. Text that lived only in a tooltip (collector error, grant chip) opens on
    keyboard focus or a tap.
-3. A one-line usage readout per active row on wide screens.
+3. (Removed: the owner keeps /accounts for control only, no usage readouts.)
 4. Auto 5h's confirm starts on Cancel; the row menu reads Rename, Disable, Delete.
 
 Source and rendered-page checks; the page script's functions run under node.
@@ -150,7 +150,7 @@ def test_every_request_of_the_page_goes_through_the_helper():
         assert 'fetch(' not in fn, name                 # no second, unchecked request path
         assert '.json()' not in fn, name
         assert "'Error: '" not in fn and '`Error ' not in fn, name
-    # Outside the helper, the only fetch may be the usage readout's read of /api/accounts.
+    # Outside the helper there is no other fetch.
     script = src[src.index('<script>'):]
     helper = _func(src, 'accountRequest')
     rest = script.replace(helper, '')
@@ -424,181 +424,6 @@ def test_a_tap_focuses_the_chips():
     wiring = src[i:src.index('});', i) + 3]
     assert "addEventListener('click', () => chip.focus())" in wiring
     assert "e.key === 'Escape'" in wiring and 'chip.blur()' in wiring
-
-
-# ---- 3. Usage readout per active row ----
-
-def _media_block(css, query):
-    start = css.index('@media(' + query + '){')
-    depth, i = 0, css.index('{', start)
-    while True:
-        if css[i] == '{':
-            depth += 1
-        elif css[i] == '}':
-            depth -= 1
-            if depth == 0:
-                return css[start:i + 1]
-        i += 1
-
-
-def _readout_src():
-    page = _read(PAGE)
-    return '\n'.join([_read('static/dashboard-logic.js'),
-                      _consts(page, 'USAGE_TIGHT_LEFT', 'USAGE_STALE_MIN'),
-                      _func(page, 'usageSeverity'), _func(page, 'fmtUsageTime'),
-                      _func(page, 'usageReadout'), _func(page, 'fillUsageReadout'),
-                      _func(page, 'loadUsageReadouts')])
-
-
-_NOW = r"""
-const now = new Date(2026, 11, 2, 12, 0, 0);                  // Wed 2 Dec 2026, 12:00 local
-const at = (h, m = 0, dayOffset = 0) => new Date(2026, 11, 2 + dayOffset, h, m, 0).toISOString();
-const base = {id: 1, is_active: 1, last_reading_at: at(11, 57), model_remaining: null, model_name: null,
-              session_remaining: 88, session_resets_at: at(14, 20),
-              weekly_remaining: 60, weekly_resets_at: at(9, 0, 2)};
-"""
-
-
-@needs_node
-def test_usage_readout_shows_used_and_the_next_reset_with_the_dashboard_colours():
-    out = _node(_readout_src() + _NOW, r"""
-const r = (o) => usageReadout(Object.assign({}, base, o), now);
-process.stdout.write(JSON.stringify({
-    normal: r({}),
-    tight: r({session_remaining: 15, weekly_remaining: 0}),
-    edges: [20, 20.5, 0.4, 0, -1, null].map(v => usageSeverity(v, at(14, 20), now)),
-    noReading: r({session_remaining: null, session_resets_at: null}),
-    resetDue: r({session_remaining: 5, session_resets_at: at(11, 50)}),
-    idleWindow: r({session_remaining: 100, session_resets_at: null}),
-    stale: r({last_reading_at: at(9, 58), session_remaining: 0}),
-    never: r({last_reading_at: null, session_remaining: null, weekly_remaining: null,
-              session_resets_at: null, weekly_resets_at: null}),
-    model: r({model_remaining: 20, model_name: 'fable', model_resets_at: at(9, 0, 2)}),
-}));
-""")
-    n = out['normal']
-    assert n['parts'] == [{'text': '5h 12%', 'cls': 'ok'}, {'text': 'wk 40%', 'cls': 'ok'}]
-    assert n['next'] == '14:20'
-    assert n['lines'] == ['5-hour: 12% used, resets 14:20', 'Weekly: 40% used, resets Fri 4 Dec, 09:00',
-                          'Last reading 3m ago']
-    # Rose only when exhausted, amber when tight (<= 20% left), emerald otherwise.
-    assert out['tight']['parts'] == [{'text': '5h 85%', 'cls': 'warning'},
-                                     {'text': 'wk 100%', 'cls': 'critical'}]
-    assert out['tight']['lines'][:2] == ['5-hour: 85% used (tight), resets 14:20',
-                                         'Weekly: 100% used (limit reached), resets Fri 4 Dec, 09:00']
-    assert out['edges'] == ['warning', 'ok', 'warning', 'critical', 'critical', 'none']
-    # Grey without a current reading: none at all, a reset that is due, or an old reading.
-    assert out['noReading']['parts'][0] == {'text': '5h —', 'cls': 'none'}
-    assert out['noReading']['lines'][0] == '5-hour: no reading'
-    assert out['noReading']['next'] == 'Fri 09:00'
-    assert out['resetDue']['parts'][0] == {'text': '5h 95%', 'cls': 'none'}
-    assert out['resetDue']['lines'][0] == '5-hour: 95% used, reset due'
-    assert out['resetDue']['next'] == 'Fri 09:00'
-    assert out['idleWindow']['parts'][0] == {'text': '5h 0%', 'cls': 'ok'}
-    assert out['idleWindow']['lines'][0] == '5-hour: 0% used, no active window'
-    assert [p['cls'] for p in out['stale']['parts']] == ['none', 'none']
-    assert out['stale']['lines'][-1] == 'Last reading 2h ago (out of date)'
-    assert out['never']['parts'] == [{'text': '5h —', 'cls': 'none'}, {'text': 'wk —', 'cls': 'none'}]
-    assert out['never']['next'] is None and out['never']['lines'][-1] == 'No reading yet'
-    # The per-model limit is detail: tooltip and screen readers, not the visible line.
-    assert len(out['model']['parts']) == 2
-    assert 'Fable: 80% used (tight), resets Fri 4 Dec, 09:00' in out['model']['lines']
-
-
-_READOUT_DOM = r"""
-class El {
-    constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {};
-                       this.className = ''; this.textContent = ''; this.title = ''; this.dataset = {}; }
-    setAttribute(k, v) { this.attrs[k] = String(v); }
-    append(...c) { this.children.push(...c); }
-    replaceChildren(...c) { this.children = c; }
-}
-const text = el => typeof el === 'string' ? el : (el.textContent || '') + el.children.map(text).join('');
-const rows = ['1', '3'].map(id => { const e = new El('span'); e.dataset.id = id; return e; });
-global.document = {querySelectorAll: () => rows, createElement: tag => new El(tag)};
-"""
-
-
-@needs_node
-def test_usage_readouts_fill_from_api_accounts_and_stay_empty_on_failure():
-    out = _node(_readout_src() + _NOW + _READOUT_DOM, r"""
-(async () => {
-    const out = {};
-    const calls = [];
-    global.fetch = async url => { calls.push(url); throw new TypeError('Failed to fetch'); };
-    await loadUsageReadouts();
-    out.afterNetwork = rows.map(e => e.children.length);
-    global.fetch = async url => ({ok: true, json: async () => { throw new SyntaxError('login page'); }});
-    await loadUsageReadouts();
-    out.afterLoginPage = rows.map(e => e.children.length);
-    global.fetch = async url => ({ok: false, status: 500, json: async () => ({})});
-    await loadUsageReadouts();
-    out.after500 = rows.map(e => e.children.length);
-    global.fetch = async url => ({ok: true, json: async () => [
-        Object.assign({}, base, {last_reading_at: new Date(Date.now() - 60000).toISOString(),
-                                 session_resets_at: new Date(Date.now() + 2 * 3600e3).toISOString(),
-                                 weekly_resets_at: new Date(Date.now() + 50 * 3600e3).toISOString()}),
-        {id: 2, is_active: 0}]});
-    await loadUsageReadouts();
-    const r1 = rows[0];
-    out.calls = calls;
-    out.row3 = rows[1].children.length;
-    out.vis = {cls: r1.children[0].className, hidden: r1.children[0].attrs['aria-hidden'],
-               text: text(r1.children[0]),
-               vals: r1.children[0].children.filter(c => c.className.startsWith('u-val')).map(c => c.className)};
-    out.sr = {cls: r1.children[1].className, text: r1.children[1].textContent};
-    out.title = r1.title;
-    process.stdout.write(JSON.stringify(out));
-})();
-""")
-    assert out['calls'] == ['/api/accounts']
-    assert out['afterNetwork'] == [0, 0] and out['afterLoginPage'] == [0, 0] and out['after500'] == [0, 0]
-    assert out['row3'] == 0                       # no data for that row: left empty
-    assert out['vis']['cls'] == 'u-vis' and out['vis']['hidden'] == 'true'
-    assert out['vis']['text'].startswith('5h 12% · wk 40% · ↻ ')
-    assert out['vis']['vals'] == ['u-val ok', 'u-val ok']
-    assert out['sr']['cls'] == 'sr-only'
-    assert out['sr']['text'].startswith('Usage: 5-hour: 12% used, resets ')
-    assert out['title'].split('\n')[0].startswith('5-hour: 12% used, resets ')
-    assert out['title'].split('\n')[-1] == 'Last reading 1m ago'
-
-
-def test_active_rows_get_a_readout_slot_before_their_actions():
-    html, p = _render()
-    slots = {_row_of(e): e['attrs'] for e in p.elements if 'acc-usage' in _cls(e)}
-    assert set(slots) == {'1', '3'}                         # active rows only
-    assert slots['1'].get('data-id') == '1'
-    row = html[html.index('data-id="1"'):html.index('data-id="2"')]
-    assert re.search(r'<span class="acc-usage" data-id="1"></span>\s*<span class="acc-actions">', row)
-
-
-def test_readout_loads_after_the_page_without_blocking_it():
-    src = _read(PAGE)
-    tag = re.search(r'<script src="\{\{ url_for\(\'static\', filename=\'dashboard-logic\.js\'\) \}\}'
-                    r'\?v=\{\{ version \}\}"([^>]*)></script>', src)
-    assert tag and 'defer' in tag.group(1)
-    assert "document.addEventListener('DOMContentLoaded', loadUsageReadouts);" in src
-    fn = _func(src, 'loadUsageReadouts')
-    assert "fetch('/api/accounts')" in fn and 'catch' in fn
-    assert "typeof parseTs !== 'function'" in fn             # no helpers loaded: no request either
-
-
-def test_readout_is_a_wide_screen_line_and_screen_reader_text_elsewhere():
-    css = _read('static/style.css')
-    rest = _rule(css, '.accounts-page .acc-usage')
-    assert 'position:absolute' in rest and 'clip:rect(0 0 0 0)' in rest and 'white-space:nowrap' in rest
-    wide = _media_block(css, 'min-width:1000px')
-    shown = _rule(wide, '.accounts-page .acc-usage')
-    for decl in ('position:static', 'clip:auto', 'margin:0 0 0 auto', 'min-width:0',
-                 'text-overflow:ellipsis', 'font-family:var(--mono)', 'font-variant-numeric:tabular-nums'):
-        assert decl in shown, decl
-    assert 'margin-left:0' in _rule(wide, '.accounts-page .acc-usage+.acc-actions')
-    for cls, token in (('ok', '--ok'), ('warning', '--warn'), ('critical', '--crit')):
-        assert f'color:var({token})' in _rule(css, f'.accounts-page .acc-usage .u-val.{cls}')
-    assert 'color:var(--mid)' in _rule(css, '.accounts-page .acc-usage .u-val')
-
-
-@needs_node
 def test_the_rendered_page_script_parses(tmp_path):
     import subprocess
     from test_accounts_critique import NODE
