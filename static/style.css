@@ -280,6 +280,7 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-error{font-family:var(--mono);font-size:.7rem;color:var(--warn);cursor:help;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:34ch}
 .acc-age{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;color:var(--label);border:1px solid var(--border);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap}
 .acc-age.warn{color:var(--warn);border-color:rgba(251,191,36,.35)}
+.acc-age:focus-visible{outline:1px solid currentColor;outline-offset:2px}
 .acc-reauth{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;text-transform:uppercase;color:var(--crit);background:rgba(244,63,94,.1);border:1px solid rgba(244,63,94,.4);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap}
 .acc-empty{color:var(--label);font-family:var(--mono);font-size:.8rem;padding:14px 0}
 .acc-actions{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap}
@@ -425,4 +426,13 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 @media(prefers-reduced-motion:reduce){
   .dashboard-page .progress-bar,.dashboard-page .acc-mini-fill,.dashboard-page .acc-mini{transition:none}
   .dashboard-page .acc-mini:hover{transform:none}
+}
+
+/* Accounts page only: focus rings and phone touch targets (the dashboard keeps its own rules) */
+.accounts-page :is(.btn-refresh,.btn-logout,.btn-ghost,.acc-actions button,.acc-more-btn):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:600px){
+  /* Accounts page only: every button at least 44px tall, dialogs included */
+  .accounts-page :is(.btn-refresh,.btn-logout,.btn-ghost,.acc-actions button,.acc-more-btn,.acc-menu button,.modal-actions button,.modal-choice){min-height:44px}
+  .accounts-page :is(.btn-refresh,.btn-logout){display:inline-flex;align-items:center}
+  .accounts-page .acc-more-btn{min-width:44px}
 }

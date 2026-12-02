@@ -285,3 +285,105 @@ def test_disabled_rows_carry_is_off():
     html, _ = _render()
     assert '<div class="account-row is-off" data-id="2">' in html
     assert '<div class="account-row" data-id="1">' in html
+
+
+# ---- 4. Accessibility ----
+
+def test_status_dot_has_a_name_and_a_tooltip():
+    _, p = _render()
+    dots = {_row_of(e): e['attrs'] for e in p.elements if 'acc-dot' in _cls(e)}
+    for row, word in (('1', 'Active'), ('2', 'Disabled'), ('3', 'Re-auth required')):
+        assert dots[row].get('role') == 'img'
+        assert dots[row].get('aria-label') == word
+        assert dots[row].get('title') == word
+
+
+def test_grant_chip_is_keyboard_focusable():
+    _, p = _render()
+    chips = [e for e in p.elements if 'acc-age' in _cls(e)]
+    assert len(chips) == 2                    # rows with a known grant age
+    for chip in chips:
+        assert chip['attrs'].get('tabindex') == '0'
+        assert 'grants expire' in chip['attrs'].get('title', '')
+    css = _read('static/style.css')
+    assert 'outline' in _rule(css, '.acc-age:focus-visible')
+
+
+def test_every_row_button_carries_the_account_name():
+    _, p = _render()
+    row_buttons = [b for b in p.buttons if _row_of(b)]
+    assert len(row_buttons) == (4 + 1 + 3) + (2 + 1 + 2) + (4 + 1 + 3)   # actions, menu button, items
+    for b in row_buttons:
+        ids = b['attrs'].get('aria-describedby', '').split()
+        assert f'acc-name-{_row_of(b)}' in ids, _text(b)
+    names = {e['attrs']['id']: _text(e) for e in p.elements
+             if e['attrs'].get('id', '').startswith('acc-name-')}
+    assert names == {'acc-name-1': 'Robert', 'acc-name-2': 'Kasia', 'acc-name-3': 'Ola'}
+
+
+def test_auto_toggle_keeps_its_state_sentence_for_screen_readers():
+    _, p = _render()
+    toggle = next(b for b in p.buttons if _row_of(b) == '1' and 'auto-toggle' in _cls(b))
+    assert toggle['attrs']['aria-describedby'].split() == ['acc-name-1', 'acc-auto-tip-1']
+    tip = next(e for e in p.elements if e['attrs'].get('id') == 'acc-auto-tip-1')
+    assert 'hidden' in tip['attrs']
+    src = _read('templates/accounts.html')
+    assert '<span id="acc-auto-tip-{{ a.id }}" hidden>{{ auto_title }}</span>' in src
+    # The local-time rewrite of the tooltip updates the same sentence.
+    loop = src[src.index(".auto-toggle[data-auto-at]').forEach"):]
+    loop = loop[:loop.index('});') + 3]
+    assert 'getElementById(`acc-auto-tip-${btn.dataset.id}`)' in loop
+    assert 'tip.textContent = btn.title' in loop
+
+
+def test_menu_is_named_by_its_button_and_the_account():
+    _, p = _render()
+    menu = next(e for e in p.elements if e['attrs'].get('id') == 'acc-menu-1')
+    assert menu['attrs'].get('aria-labelledby') == 'acc-more-1 acc-name-1'
+    btn = next(b for b in p.buttons if 'acc-more-btn' in _cls(b) and _row_of(b) == '1')
+    assert btn['attrs'].get('id') == 'acc-more-1'
+
+
+def test_section_labels_are_headings_that_name_their_sections():
+    html, _ = _render()
+    assert '<p class="section-label"' not in html
+    assert '<h2 class="section-label" id="accounts-heading">Connected accounts</h2>' in html
+    assert '<h2 class="section-label" id="add-heading">Add account</h2>' in html
+    assert 'id="accounts-list" aria-labelledby="accounts-heading"' in html
+    assert 'class="accounts-panel add-account" aria-labelledby="add-heading"' in html
+
+
+def test_oauth_inputs_have_real_labels():
+    html, p = _render()
+    labels = {e['attrs'].get('for'): _text(e) for e in p.elements if e['tag'] == 'label'}
+    assert labels['code-input'] == ''         # visually hidden: text lives in .sr-only
+    assert '<label class="sr-only" for="code-input">Authorization code (code#state)</label>' in html
+    assert '<label class="sr-only" for="label-input">Account label (optional)</label>' in html
+
+
+def test_page_scope_class_is_on_the_body():
+    html, _ = _render()
+    assert '<body class="accounts-page">' in html
+    dash = _read('templates/dashboard.html')
+    assert 'accounts-page' not in dash
+
+
+def test_phone_touch_targets_are_44px_on_the_accounts_page_only():
+    css = _read('static/style.css')
+    block = _phone_block(css, '/* Accounts page only')
+    rule = _rule(block, '.accounts-page :is(.btn-refresh,.btn-logout,.btn-ghost,.acc-actions button,'
+                        '.acc-more-btn,.acc-menu button,.modal-actions button,.modal-choice)')
+    assert 'min-height:44px' in rule
+    assert 'min-width:44px' in _rule(block, '.accounts-page .acc-more-btn')
+    # Every selector in the block is scoped to this page: the dashboard keeps its own rules.
+    for sel in re.findall(r'([^{}]+)\{[^{}]*\}', block[block.index('{') + 1:]):
+        sel = re.sub(r'/\*.*?\*/', '', sel, flags=re.S).strip()
+        for part in re.split(r',(?![^()]*\))', sel):
+            assert part.strip().startswith('.accounts-page'), part
+
+
+def test_accounts_page_has_themed_focus_rings():
+    css = _read('static/style.css')
+    rule = _rule(css, '.accounts-page :is(.btn-refresh,.btn-logout,.btn-ghost,.acc-actions button,'
+                      '.acc-more-btn):focus-visible')
+    assert 'outline:2px solid var(--accent)' in rule

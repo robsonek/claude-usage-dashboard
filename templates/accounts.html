@@ -7,8 +7,8 @@
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
 </head>
-<body>
-<div class="dashboard accounts-page">
+<body class="accounts-page">
+<div class="dashboard">
     <header>
         <h1 class="brand">
             <span class="brand-chip">
@@ -26,19 +26,20 @@
         </div>
     </header>
 
-    <p class="section-label">Connected accounts</p>
-    <section class="accounts-panel" id="accounts-list">
+    <h2 class="section-label" id="accounts-heading">Connected accounts</h2>
+    <section class="accounts-panel" id="accounts-list" aria-labelledby="accounts-heading">
         {% for a in accounts %}
         <div class="account-row{{ ' is-off' if not a.is_active else '' }}" data-id="{{ a.id }}">
             {% set auto = a.get('auto') %}
             {% set auto_on = auto and auto.enabled %}
             {% set st = (a.get('auto_status') or {'kind': 'on'}) if auto_on else none %}
-            <span class="acc-dot {{ 'warn' if a.needs_reauth else ('on' if a.is_active else 'off') }}"></span>
+            {% set dot_word = 'Re-auth required' if a.needs_reauth else ('Active' if a.is_active else 'Disabled') %}
+            <span class="acc-dot {{ 'warn' if a.needs_reauth else ('on' if a.is_active else 'off') }}" role="img" aria-label="{{ dot_word }}" title="{{ dot_word }}"></span>
             <div class="acc-id">
                 <span class="acc-name-line">
                     <span class="acc-label" id="acc-name-{{ a.id }}">{{ a.label }}</span>
                     {% if a.get('grant_age_days') is not none %}
-                    <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}"
+                    <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}" tabindex="0"
                           title="Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.">grant {{ a.grant_age_days }}d</span>
                     {% endif %}
                 </span>
@@ -68,7 +69,7 @@
             {% if a.last_error %}<span class="acc-error" title="{{ a.last_error }}">⚠ {{ a.last_error|truncate(70, True) }}</span>{% endif %}
             <span class="acc-actions">
                 {% if a.is_active %}
-                <button class="primer" onclick="startSession({{ a.id }})">Start 5h</button>
+                <button class="primer" onclick="startSession({{ a.id }})" aria-describedby="acc-name-{{ a.id }}">Start 5h</button>
                 {%- if not auto_on %}
                 {% set auto_title = 'Auto 5h is off. Turn it on to start each 5-hour window automatically.' %}
                 {%- elif st.kind in ('hold', 'global', 'retrying') %}
@@ -78,27 +79,28 @@
                 {%- else %}
                 {% set auto_title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends.' %}
                 {%- endif %}
-                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}"{% if auto_on and st.kind == 'last_start' %} data-auto-at="{{ st.at.isoformat(timespec='seconds') }}"{% endif %} title="{{ auto_title }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
-                <button class="primer" onclick="resetLimit({{ a.id }})">Limit resets</button>
+                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}"{% if auto_on and st.kind == 'last_start' %} data-auto-at="{{ st.at.isoformat(timespec='seconds') }}"{% endif %} title="{{ auto_title }}" aria-describedby="acc-name-{{ a.id }} acc-auto-tip-{{ a.id }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
+                <span id="acc-auto-tip-{{ a.id }}" hidden>{{ auto_title }}</span>
+                <button class="primer" onclick="resetLimit({{ a.id }})" aria-describedby="acc-name-{{ a.id }}">Limit resets</button>
                 {% endif %}
-                <button class="reauth" data-email="{{ a.email }}" data-label="{{ a.label }}">Refresh session</button>
+                <button class="reauth" data-email="{{ a.email }}" data-label="{{ a.label }}" aria-describedby="acc-name-{{ a.id }}">Refresh session</button>
                 {% if not a.is_active %}
-                <button onclick="op({{ a.id }}, 'enable')">Enable</button>
+                <button onclick="op({{ a.id }}, 'enable')" aria-describedby="acc-name-{{ a.id }}">Enable</button>
                 {% endif %}
             </span>
             {#- Less frequent actions in a menu, so every row keeps the same few
                 buttons and Delete is never one stray tap away. -#}
             <div class="acc-more">
-                <button type="button" class="acc-more-btn" aria-haspopup="menu" aria-expanded="false"
-                        aria-controls="acc-menu-{{ a.id }}" aria-label="More actions" title="More actions">
+                <button type="button" class="acc-more-btn" id="acc-more-{{ a.id }}" aria-haspopup="menu" aria-expanded="false"
+                        aria-controls="acc-menu-{{ a.id }}" aria-label="More actions" aria-describedby="acc-name-{{ a.id }}" title="More actions">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>
                 </button>
-                <div class="acc-menu" id="acc-menu-{{ a.id }}" role="menu" aria-label="More actions" hidden>
+                <div class="acc-menu" id="acc-menu-{{ a.id }}" role="menu" aria-labelledby="acc-more-{{ a.id }} acc-name-{{ a.id }}" hidden>
                     {% if a.is_active %}
-                    <button type="button" role="menuitem" tabindex="-1" data-action="disable" data-id="{{ a.id }}">Disable</button>
+                    <button type="button" role="menuitem" tabindex="-1" data-action="disable" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Disable</button>
                     {% endif %}
-                    <button type="button" role="menuitem" tabindex="-1" data-action="rename" data-id="{{ a.id }}">Rename</button>
-                    <button type="button" role="menuitem" tabindex="-1" class="danger" data-action="delete" data-id="{{ a.id }}">Delete</button>
+                    <button type="button" role="menuitem" tabindex="-1" data-action="rename" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Rename</button>
+                    <button type="button" role="menuitem" tabindex="-1" class="danger" data-action="delete" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Delete</button>
                 </div>
             </div>
         </div>
@@ -107,8 +109,8 @@
         {% endfor %}
     </section>
 
-    <p class="section-label">Add account</p>
-    <section class="accounts-panel add-account">
+    <h2 class="section-label" id="add-heading">Add account</h2>
+    <section class="accounts-panel add-account" aria-labelledby="add-heading">
         <div class="add-step">
             <div class="step-head">
                 <span class="step-no">1</span>
@@ -139,7 +141,9 @@
             </div>
             <div class="step-content">
                 <div class="add-form">
+                    <label class="sr-only" for="code-input">Authorization code (code#state)</label>
                     <input id="code-input" class="code-input" type="text" placeholder="paste code#state" autocomplete="off">
+                    <label class="sr-only" for="label-input">Account label (optional)</label>
                     <input id="label-input" class="label-input" type="text" placeholder="label (optional)">
                     <button class="btn-ghost" onclick="completeOAuth()">Add account</button>
                 </div>
@@ -818,6 +822,9 @@ document.querySelectorAll('.acc-auto').forEach(el => { el.title = el.textContent
 document.querySelectorAll('.auto-toggle[data-auto-at]').forEach(btn => {
     btn.title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends. '
         + 'Last start: ' + fmtAutoTime(btn.dataset.autoAt) + '.';
+    // The same sentence for screen readers (the toggle's aria-describedby).
+    const tip = document.getElementById(`acc-auto-tip-${btn.dataset.id}`);
+    if (tip) tip.textContent = btn.title;
 });
 </script>
 </body>
