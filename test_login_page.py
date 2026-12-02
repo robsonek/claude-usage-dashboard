@@ -1,0 +1,72 @@
+"""Login page: input hints, error semantics, phone sizing, submit polish."""
+import os
+import re
+
+os.environ.setdefault('ALLOW_DEFAULT_CREDENTIALS', '1')
+
+import app  # noqa: E402
+import config  # noqa: E402
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding='utf-8') as f:
+        return f.read()
+
+
+def _client():
+    app.app.config['TESTING'] = True
+    app._login_fails.clear()
+    return app.app.test_client()
+
+
+def test_logged_in_get_login_redirects_to_dashboard():
+    c = _client()
+    with c.session_transaction() as s:
+        s['logged_in'] = True
+    r = c.get('/login')
+    assert r.status_code == 302
+    assert r.headers['Location'].endswith('/')
+
+
+def test_failed_login_refills_username_sets_alert_never_echoes_password():
+    r = _client().post('/login', data={'username': 'bob"><x', 'password': 'sekret-pw-123'})
+    html = r.get_data(as_text=True)
+    assert 'role="alert"' in html
+    assert 'value="bob&#34;&gt;&lt;x"' in html
+    assert 'sekret-pw-123' not in html
+    assert 'Invalid username or password' in html
+    assert config.VERSION not in html
+
+
+def test_lockout_message_derives_minutes():
+    c = _client()
+    for _ in range(app._LOGIN_MAX_FAILS):
+        c.post('/login', data={'username': 'a', 'password': 'b'})
+    r = c.post('/login', data={'username': 'a', 'password': 'b'})
+    assert r.status_code == 429
+    assert f'Try again in {app._LOGIN_WINDOW_SECONDS // 60} minutes' in r.get_data(as_text=True)
+    assert 'Too many attempts. Try again in 5 minutes.' in r.get_data(as_text=True)
+
+
+def test_input_attributes():
+    html = _read('templates', 'login.html')
+    for a in ('autocomplete="username"', 'autocapitalize="none"',
+              'autocorrect="off"', 'spellcheck="false"',
+              'autocomplete="current-password"'):
+        assert a in html
+
+
+def test_css_phone_and_focus_rules():
+    css = _read('static', 'style.css')
+    assert re.search(r'\.login-box \.form-group input\{[^}]*font-size:1rem', css)
+    assert re.search(r'\.login-box \.form-group input\{[^}]*min-height:44px', css)
+    assert '.btn-login:focus-visible{outline:2px solid var(--accent);outline-offset:2px}' in css
+    assert re.search(r'@media\(max-width:599\.98px\)\{\.login-box\{padding', css)
+
+
+def test_submit_disables_button_script():
+    html = _read('templates', 'login.html')
+    assert 'addEventListener(\'submit\'' in html or 'addEventListener("submit"' in html
+    assert '.disabled = true' in html or '.disabled=true' in html
