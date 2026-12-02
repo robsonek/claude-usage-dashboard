@@ -399,6 +399,50 @@ function accLabel(id) {
     const el = document.getElementById(`acc-name-${id}`);
     return el ? el.textContent.trim() : 'this account';
 }
+// POST one account op and read its answer. Resolves to {ok: true, data} only when
+// the server confirms ({ok: true}); otherwise {ok: false, error} with a message
+// fit for a toast: the server's own words when it sent any.
+async function accountRequest(url, params) {
+    let r;
+    try {
+        r = await fetch(url, params
+            ? {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+               body: new URLSearchParams(params)}
+            : {method: 'POST'});
+    } catch (e) {
+        return {ok: false, error: 'Could not reach the server. Check the connection and try again.'};
+    }
+    const d = await r.json().catch(() => null);
+    if (r.ok && d && d.ok) return {ok: true, data: d};
+    if (d && d.error) return {ok: false, error: d.error};
+    // An expired login answers with the login page (HTML), not JSON.
+    if (r.redirected || (r.ok && !d)) return {ok: false, error: 'Your login has expired. Reload the page and log in again.'};
+    return {ok: false, error: r.ok ? 'The server did not confirm the change. Reload the page to check.'
+                                   : `The server answered HTTP ${r.status}.`};
+}
+// A success toast that outlives the reload which redraws the list: kept in
+// sessionStorage and shown once on the next load. Without storage (private
+// mode, blocked site data) it shows now and the reload waits a moment.
+const FLASH_KEY = 'accounts-flash';
+function reloadWithToast(message) {
+    try {
+        sessionStorage.setItem(FLASH_KEY, message);
+    } catch (e) {
+        showToast(message, 'ok');
+        setTimeout(() => location.reload(), 1600);
+        return;
+    }
+    location.reload();
+}
+function takeFlash() {
+    try {
+        const message = sessionStorage.getItem(FLASH_KEY);
+        sessionStorage.removeItem(FLASH_KEY);
+        return message;
+    } catch (e) {
+        return null;
+    }
+}
 async function startOAuth(hint) {
     const r = await fetch('/accounts/add', {method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -454,8 +498,10 @@ async function completeOAuth() {
     }
 }
 async function op(id, name) {
-    await fetch(`/accounts/${id}/${name}`, {method:'POST'});
-    location.reload();
+    const label = accLabel(id);
+    const res = await accountRequest(`/accounts/${id}/${name}`);
+    if (!res.ok) { showToast(`Could not ${name} ${label}: ${res.error}`, 'err'); return; }
+    reloadWithToast(`${label} ${name === 'disable' ? 'disabled' : 'enabled'}.`);
 }
 async function startSession(id) {
     const name = accLabel(id);
@@ -693,23 +739,29 @@ async function delAcc(id) {
         confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true, defaultFocus: 'cancel'
     });
     if (!ok) return;
-    await fetch(`/accounts/${id}/delete`, {method:'POST'});
-    location.reload();
+    const res = await accountRequest(`/accounts/${id}/delete`);
+    if (!res.ok) { showToast(`Could not delete ${name}: ${res.error}`, 'err'); return; }
+    reloadWithToast(`${name} deleted. Its usage history is kept.`);
 }
 async function renameAcc(id) {
     const current = accLabel(id);
     const label = await promptDialog({
-        title: 'Rename account', label: 'New account label',
+        title: `Rename ${current}`, label: 'New account label',
         value: current, placeholder: 'Account label',
         confirmLabel: 'Save', cancelLabel: 'Cancel'
     });
     if (label === null) return;                 // cancelled
     const trimmed = label.trim();
-    if (!trimmed || trimmed === current) return; // empty or unchanged → no-op
-    await fetch(`/accounts/${id}/rename`, {method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:new URLSearchParams({label: trimmed})});
-    location.reload();
+    if (!trimmed) { showToast('The name cannot be empty. Nothing was changed.', 'info'); return; }
+    if (trimmed === current) return;            // unchanged → no-op
+    const res = await accountRequest(`/accounts/${id}/rename`, {label: trimmed});
+    if (!res.ok) { showToast(`Could not rename ${current}: ${res.error}`, 'err'); return; }
+    // Updated in place, no reload: the name, and the label a later Refresh
+    // session pre-fills (a stale one would put the old name back).
+    document.getElementById(`acc-name-${id}`).textContent = trimmed;
+    const reauthBtn = document.querySelector(`.account-row[data-id="${id}"] .reauth`);
+    if (reauthBtn) reauthBtn.dataset.label = trimmed;
+    showToast(`Renamed ${current} to ${trimmed}.`, 'ok');
 }
 // Wire re-auth buttons via data-email/data-label (read with dataset, never inlined
 // into a JS string) so an email can't break out of an inline handler and execute.
@@ -790,17 +842,10 @@ async function toggleAuto(btn) {
             confirmLabel: 'Turn on', cancelLabel: 'Cancel'});
         if (!ok) return;
     }
-    try {
-        const r = await fetch(`/accounts/${btn.dataset.id}/auto_prime`, {method:'POST',
-            headers:{'Content-Type':'application/x-www-form-urlencoded'},
-            body:new URLSearchParams({enabled: turnOn ? '1' : '0'})});
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) { showToast(data.error || 'Could not change Auto 5h.', 'err'); return; }
-        showToast(turnOn ? 'Auto 5h turned on.' : 'Auto 5h turned off.', 'ok');
-        location.reload();
-    } catch (e) {
-        showToast('Could not change Auto 5h.', 'err');
-    }
+    const name = accLabel(btn.dataset.id);
+    const res = await accountRequest(`/accounts/${btn.dataset.id}/auto_prime`, {enabled: turnOn ? '1' : '0'});
+    if (!res.ok) { showToast(`Could not change Auto 5h for ${name}: ${res.error}`, 'err'); return; }
+    reloadWithToast(turnOn ? `Auto 5h turned on for ${name}.` : `Auto 5h turned off for ${name}.`);
 }
 document.querySelectorAll('.auto-toggle').forEach(btn => {
     btn.addEventListener('click', () => toggleAuto(btn));
@@ -819,6 +864,9 @@ document.querySelectorAll('.acc-auto time.auto-time').forEach(t => {
 // The chip may be cut short on narrow rows; its tooltip carries the full text.
 document.querySelectorAll('.acc-auto').forEach(el => { el.title = el.textContent.trim(); });
 // Healthy state: the toggle's tooltip names the last start in local time.
+// The success toast of an op that reloaded the page, once.
+const flash = takeFlash();
+if (flash) showToast(flash, 'ok');
 document.querySelectorAll('.auto-toggle[data-auto-at]').forEach(btn => {
     btn.title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends. '
         + 'Last start: ' + fmtAutoTime(btn.dataset.autoAt) + '.';

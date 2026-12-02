@@ -387,3 +387,162 @@ def test_accounts_page_has_themed_focus_rings():
     rule = _rule(css, '.accounts-page :is(.btn-refresh,.btn-logout,.btn-ghost,.acc-actions button,'
                       '.acc-more-btn):focus-visible')
     assert 'outline:2px solid var(--accent)' in rule
+
+
+# ---- 5. Visible outcomes ----
+
+import json                                 # noqa: E402
+import shutil                               # noqa: E402
+import subprocess                           # noqa: E402
+
+import pytest                               # noqa: E402
+
+NODE = shutil.which('node')
+needs_node = pytest.mark.skipif(NODE is None, reason='node is not installed')
+
+
+def _node(src, script):
+    r = subprocess.run([NODE, '-e', src + '\n' + script], capture_output=True, text=True,
+                       timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@needs_node
+def test_account_request_reads_success_and_every_kind_of_failure():
+    src = _func(_read('templates/accounts.html'), 'accountRequest')
+    out = _node(src, r"""
+function resp(status, body, redirected = false) {
+    return {ok: status >= 200 && status < 300, status, redirected,
+            json: async () => { if (body === undefined) throw new SyntaxError('not JSON'); return body; }};
+}
+const cases = {
+    ok: () => resp(200, {ok: true}),
+    badLabel: () => resp(400, {error: 'Empty label.'}),
+    missing: () => resp(404, {error: 'No such account.'}),
+    html500: () => resp(500, undefined),
+    loginPage: () => resp(200, undefined, true),
+    unconfirmed: () => resp(200, {}),
+    network: () => { throw new TypeError('Failed to fetch'); },
+};
+(async () => {
+    const out = {calls: []};
+    for (const [k, f] of Object.entries(cases)) {
+        global.fetch = async (url, init) => {
+            out.calls.push([url, init.method, init.body ? String(init.body) : null]);
+            return f();
+        };
+        out[k] = await accountRequest('/accounts/1/rename', k === 'ok' ? {label: 'New name'} : undefined);
+    }
+    process.stdout.write(JSON.stringify(out));
+})();
+""")
+    assert out['ok'] == {'ok': True, 'data': {'ok': True}}
+    assert out['badLabel'] == {'ok': False, 'error': 'Empty label.'}       # the server's message
+    assert out['missing'] == {'ok': False, 'error': 'No such account.'}
+    assert out['html500'] == {'ok': False, 'error': 'The server answered HTTP 500.'}
+    assert out['loginPage'] == {'ok': False,
+                                'error': 'Your login has expired. Reload the page and log in again.'}
+    assert out['unconfirmed'] == {'ok': False, 'error': 'The server did not confirm the change. '
+                                                        'Reload the page to check.'}
+    assert out['network'] == {'ok': False,
+                              'error': 'Could not reach the server. Check the connection and try again.'}
+    assert out['calls'][0] == ['/accounts/1/rename', 'POST', 'label=New+name']
+    assert out['calls'][1] == ['/accounts/1/rename', 'POST', None]
+    for k in ('badLabel', 'missing', 'html500', 'loginPage', 'unconfirmed', 'network'):
+        assert not out[k]['error'].startswith('Error')
+
+
+@needs_node
+def test_success_toast_survives_the_reload_once():
+    page = _read('templates/accounts.html')
+    key = re.search(r"^const FLASH_KEY = '[^']+';$", page, re.M).group(0)
+    src = '\n'.join([key, _func(page, 'reloadWithToast'), _func(page, 'takeFlash')])
+    out = _node(src, r"""
+const store = {}, toasts = [];
+let reloads = 0;
+global.sessionStorage = {getItem: k => (k in store ? store[k] : null),
+                         setItem: (k, v) => { store[k] = String(v); },
+                         removeItem: k => { delete store[k]; }};
+global.location = {reload: () => { reloads++; }};
+global.showToast = (m, v) => toasts.push([m, v]);
+const out = {};
+reloadWithToast('Robert disabled.');
+out.reloads = reloads; out.toastsBefore = toasts.length;
+out.first = takeFlash(); out.second = takeFlash();
+// No storage (private mode, blocked site data): toast now, reload a moment later.
+global.sessionStorage = {getItem: () => { throw new Error('denied'); },
+                         setItem: () => { throw new Error('denied'); },
+                         removeItem: () => { throw new Error('denied'); }};
+global.setTimeout = (fn, ms) => { out.delay = ms; fn(); };
+reloadWithToast('Kasia enabled.');
+out.toasts = toasts; out.reloads2 = reloads; out.takeWithoutStorage = takeFlash();
+process.stdout.write(JSON.stringify(out));
+""")
+    assert out['reloads'] == 1 and out['toastsBefore'] == 0
+    assert out['first'] == 'Robert disabled.' and out['second'] is None   # shown once
+    assert out['toasts'] == [['Kasia enabled.', 'ok']]
+    assert out['delay'] >= 1000 and out['reloads2'] == 2
+    assert out['takeWithoutStorage'] is None
+
+
+def test_flash_is_shown_once_after_load():
+    src = _read('templates/accounts.html')
+    assert 'const flash = takeFlash();' in src
+    assert "if (flash) showToast(flash, 'ok');" in src
+
+
+def test_ops_check_the_answer_and_report_both_outcomes():
+    src = _read('templates/accounts.html')
+    for name in ('op', 'delAcc', 'renameAcc', 'toggleAuto'):
+        fn = _func(src, name)
+        assert 'accountRequest(' in fn, name
+        assert "'Error: '" not in fn, name
+        assert 'location.reload()' not in fn, name           # reloads go through reloadWithToast
+        assert re.search(r"if \(!res\.ok\) \{ showToast\(`[^`]*\$\{res\.error\}`, 'err'\); return; \}", fn), name
+    assert 'reloadWithToast(' in _func(src, 'op')
+    assert 'reloadWithToast(`${name} deleted.' in _func(src, 'delAcc')
+    toggle = _func(src, 'toggleAuto')
+    assert 'reloadWithToast(turnOn' in toggle
+    assert 'Auto 5h turned on for ${name}.' in toggle and 'Auto 5h turned off for ${name}.' in toggle
+
+
+def test_rename_updates_the_row_in_place():
+    fn = _func(_read('templates/accounts.html'), 'renameAcc')
+    assert 'title: `Rename ${current}`' in fn
+    assert "getElementById(`acc-name-${id}`).textContent = trimmed;" in fn
+    # A later Refresh session pre-fills the new label, not the old one.
+    assert 'dataset.label = trimmed' in fn
+    assert "showToast(`Renamed ${current} to ${trimmed}.`, 'ok');" in fn
+    assert "'The name cannot be empty. Nothing was changed.'" in fn
+
+
+def test_op_routes_answer_with_ok_json(tmp_path, monkeypatch):
+    """The contract the page relies on: {ok: true} on success, {error} otherwise."""
+    from cryptography.fernet import Fernet
+    import app as app_module
+    import config
+    import crypto_util
+    from database import UsageDatabase
+    monkeypatch.setattr(config, 'TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
+    crypto_util._reset_cache()
+    db = UsageDatabase(str(tmp_path / 'ops.db'))
+    monkeypatch.setattr(app_module, '_db', db)
+    app_module.app.config.update(TESTING=True)
+    c = app_module.app.test_client()
+    with c.session_transaction() as sess:
+        sess['logged_in'] = True
+    try:
+        a = db.add_or_update_account(label='a', email='a@x.com', account_type='max',
+                                     access_token='AT', refresh_token='RT', expires_at=9_999_999_999_999)
+        for op in ('disable', 'enable'):
+            r = c.post(f'/accounts/{a}/{op}')
+            assert r.status_code == 200 and r.get_json() == {'ok': True}
+        r = c.post(f'/accounts/{a}/rename', data={'label': 'New'})
+        assert r.status_code == 200 and r.get_json() == {'ok': True}
+        r = c.post(f'/accounts/{a}/rename', data={'label': '  '})
+        assert r.status_code == 400 and r.get_json() == {'error': 'Empty label.'}
+        r = c.post(f'/accounts/{a}/delete')
+        assert r.status_code == 200 and r.get_json() == {'ok': True}
+    finally:
+        db.close()
