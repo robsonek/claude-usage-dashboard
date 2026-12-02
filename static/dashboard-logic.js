@@ -25,13 +25,13 @@ function parseTs(ts) {
 }
 
 // One absolute format for the whole page, local time: "17:30" today,
-// "Tue 2 Dec, 17:30" on any other day.
-function fmtAbs(ts, now) {
+// "Tue 2 Dec, 17:30" on any other day. `withDate` keeps the date today too.
+function fmtAbs(ts, now, withDate) {
     const d = parseTs(ts);
     if (!d) return '--';
     now = now || new Date();
     const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-    if (d.toDateString() === now.toDateString()) return time;
+    if (!withDate && d.toDateString() === now.toDateString()) return time;
     return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${time}`;
 }
 
@@ -174,6 +174,16 @@ function resetsCell(resetsAt, now, idleText) {
     if (hrs === null) return { text: idleText || '--', title: '' };
     if (hrs <= 0) return { text: 'reset due', title: `Reset was due ${fmtAbs(resetsAt, now)}` };
     return { text: fmtRel(hrs), title: `Resets ${fmtAbs(resetsAt, now)}` };
+}
+
+// The limit card's Resets value: the date and time ("Sun 6 Dec, 23:00", with
+// the date even today), the time left in its title. The account meters show
+// the time left (resetsCell), so the page does not say the same thing twice.
+function resetsAtCell(resetsAt, now, idleText) {
+    const hrs = hoursUntil(resetsAt, now);
+    if (hrs === null) return { text: idleText || '--', title: '' };
+    if (hrs <= 0) return { text: 'reset due', title: `Reset was due ${fmtAbs(resetsAt, now)}` };
+    return { text: fmtAbs(resetsAt, now, true), title: `Resets in ${fmtRel(hrs)}` };
 }
 
 // The forecast row of a limit card: "Runs out <time>" (amber) when the limit
@@ -346,6 +356,6 @@ function hasPoints(data) {
 if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
-                       idealLine, capitalize, forecastRow, paceFraction, resetsCell, maxColumns, balancedColumns,
+                       idealLine, capitalize, forecastRow, paceFraction, resetsCell, resetsAtCell, maxColumns, balancedColumns,
                        xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, dailyPeakEnvelope };
 }
