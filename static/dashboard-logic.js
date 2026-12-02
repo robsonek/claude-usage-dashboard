@@ -149,6 +149,11 @@ function accountVerdictLine(a, now) {
     case 'tight':
         return { cls: 'warning', word: 'Tight', detail: `${name} ${Math.round(100 - a.binding_remaining)}% used` };
     case 'ready':
+        // Usable now, but a limit is forecast to run out before its reset: say so in amber.
+        if (a.early_limit) {
+            return { cls: 'warning', word: 'Ready',
+                     detail: `${limitName(a.early_limit, a.model_name)} runs out ~${fmtRel(a.early_hours)} early` };
+        }
         return { cls: 'ok', word: 'Ready', detail: `${Math.round(a.binding_remaining)}% left` };
     default:
         return { cls: 'none', word: 'No reading', detail: '' };

@@ -96,6 +96,8 @@ def test_account_verdict_lines():
         == {'cls': 'ok', 'word': 'Ready', 'detail': '68% left'}
     assert js("L.accountVerdictLine({verdict: 'no_reading'}, NOW)") \
         == {'cls': 'none', 'word': 'No reading', 'detail': ''}
+    assert js(f"L.accountVerdictLine({{verdict: 'ready', binding_limit: 'session', binding_remaining: 49, early_limit: 'session', early_hours: 1.8, {base}}}, NOW)") \
+        == {'cls': 'warning', 'word': 'Ready', 'detail': 'session runs out ~1h 48m early'}
 
 
 def test_session_target_skips_idle_windows():

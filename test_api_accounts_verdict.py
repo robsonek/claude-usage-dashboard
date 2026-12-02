@@ -146,3 +146,45 @@ def test_forecast_severity_fields_present(client):
     for key in ('weekly_forecast', 'session_forecast', 'model_forecast'):
         assert key in a
         assert a[key] in (None, 'ok', 'warning', 'critical')
+
+
+# ---- a ready account whose limit runs out before reset gets an early warning ----
+
+def test_forecast_warning_picks_the_worst_limit():
+    fw = app_module._forecast_warning
+    ok = {'runs_out_before_reset': False}
+    assert fw({'weekly': ok, 'session': ok, 'model': {}}) == (None, None)
+    warn = {'runs_out_before_reset': True, 'forecast_severity': 'warning', 'hours_early': 0.4}
+    crit = {'runs_out_before_reset': True, 'forecast_severity': 'critical', 'hours_early': 18.4}
+    assert fw({'weekly': ok, 'session': warn, 'model': None}) == ('session', 0.4)
+    # critical beats warning even with fewer hours; among equals the larger lead wins
+    assert fw({'weekly': crit, 'session': warn, 'model': ok}) == ('weekly', 18.4)
+    crit2 = dict(crit, hours_early=30.0)
+    assert fw({'weekly': crit, 'session': crit2, 'model': ok}) == ('session', 30.0)
+
+
+def test_ready_account_carries_early_warning_and_loses_best_now(client, monkeypatch):
+    c, db = client
+    a = _account(db, 'alpha')
+    b = _account(db, 'beta')
+    _snap(db, a, weekly=90, session=90)      # more headroom, but session runs out early
+    _snap(db, b, weekly=60, session=60)      # less headroom, lasts to reset
+    calls = []
+
+    def fake(history, limit_type='weekly'):
+        # /api/accounts walks accounts in id order, three forecasts each:
+        # calls 1-3 belong to alpha, 4-6 to beta.
+        calls.append(limit_type)
+        if limit_type == 'session' and len(calls) <= 3:
+            return {'runs_out_before_reset': True, 'forecast_severity': 'critical',
+                    'hours_early': 1.8, 'will_exceed': True}
+        return {'runs_out_before_reset': False, 'forecast_severity': 'ok', 'will_exceed': False}
+
+    monkeypatch.setattr(app_module, 'calculate_prediction', fake)
+    data = {d['label']: d for d in c.get('/api/accounts').get_json()}
+    assert data['alpha']['verdict'] == 'ready'
+    assert data['alpha']['early_limit'] == 'session'
+    assert data['alpha']['early_hours'] == 1.8
+    assert data['beta']['early_limit'] is None and data['beta']['early_hours'] is None
+    # best now prefers a ready account that lasts to reset
+    assert data['beta']['best_now'] is True and data['alpha']['best_now'] is False

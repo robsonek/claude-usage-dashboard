@@ -506,6 +506,25 @@ def _parse_utc(ts):
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _forecast_warning(predictions):
+    """The limit a ready account is forecast to exhaust before its reset.
+
+    predictions maps 'weekly' / 'session' / 'model' to calculate_prediction
+    results (or None). Returns (limit, hours_early) for the worst one, critical
+    before warning and then the larger lead, or (None, None) when every limit
+    lasts to its reset.
+    """
+    worst = None
+    for key in ('weekly', 'session', 'model'):
+        p = predictions.get(key) or {}
+        if not p.get('runs_out_before_reset'):
+            continue
+        rank = (p.get('forecast_severity') == 'critical', p.get('hours_early') or 0.0)
+        if worst is None or rank > worst[0]:
+            worst = (rank, key, p.get('hours_early'))
+    return (worst[1], worst[2]) if worst else (None, None)
+
+
 def _account_verdict(limits, now=None):
     """Verdict for one account from its latest readings.
 
@@ -588,6 +607,10 @@ def api_accounts():
         verdict, binding, binding_remaining, binding_reset = _account_verdict({
             'weekly': (weekly, weekly_reset), 'session': (session_pct, session_reset),
             'model': (model_pct, model_reset)})
+        early_limit = early_hours = None
+        if acc['is_active'] and verdict == 'ready':
+            early_limit, early_hours = _forecast_warning(
+                {'weekly': wp, 'session': sp, 'model': mp})
         out.append({**acc, 'weekly_remaining': weekly, 'session_remaining': session_pct,
                     'model_remaining': model_pct, 'model_name': model_name,
                     'weekly_resets_at': weekly_reset, 'session_resets_at': session_reset,
@@ -600,12 +623,18 @@ def api_accounts():
                     'model_forecast': model_fc,
                     'verdict': verdict, 'binding_limit': binding,
                     'binding_remaining': binding_remaining,
-                    'binding_resets_at': binding_reset, 'best_now': False})
-    # "Best now": the ready active account with the most headroom (first on ties).
+                    'binding_resets_at': binding_reset,
+                    'early_limit': early_limit, 'early_hours': early_hours,
+                    'best_now': False})
+    # "Best now": the ready active account with the most headroom (first on ties),
+    # preferring accounts whose limits all last to reset over ones forecast to run
+    # out early.
     best = None
     for item in out:
-        if item['is_active'] and item['verdict'] == 'ready' and (
-                best is None or item['binding_remaining'] > best['binding_remaining']):
+        if not (item['is_active'] and item['verdict'] == 'ready'):
+            continue
+        rank = (item['early_limit'] is None, item['binding_remaining'])
+        if best is None or rank > (best['early_limit'] is None, best['binding_remaining']):
             best = item
     if best is not None:
         best['best_now'] = True
