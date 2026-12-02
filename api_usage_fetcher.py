@@ -599,8 +599,7 @@ def send_auto_primer(access_token: str, prompt: str, model: str,
     headers['Authorization'] = f'Bearer {access_token}'
     req = urllib.request.Request(MESSAGES_URL, data=body, method='POST', headers=headers)
     try:
-        with _urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
+        resp = _urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         err = UsageApiError(f'auto primer request failed: HTTP {e.code}', status=e.code)
         err.error_type, err.error_detail = _auto_primer_error_fields(
@@ -609,8 +608,13 @@ def send_auto_primer(access_token: str, prompt: str, model: str,
     except Exception as e:
         raise UsageApiError(
             f'auto primer request failed: {type(e).__name__}', status=None) from e
+    # urlopen returned, so Anthropic answered 2xx: the prompt was accepted and
+    # the window started. A body that times out, drops, or does not parse must
+    # not turn that into a network error, or the next tick would send again.
     try:
+        with resp:
+            raw = resp.read()
         parsed = json.loads(raw.decode())
-    except ValueError:      # JSONDecodeError and UnicodeDecodeError
+    except Exception:
         return {}
     return parsed if isinstance(parsed, dict) else {}

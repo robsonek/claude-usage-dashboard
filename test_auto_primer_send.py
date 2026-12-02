@@ -209,12 +209,25 @@ def test_2xx_with_unparsable_body_is_accepted(monkeypatch, body):
     assert auf.send_auto_primer('AT', PROMPT, 'm1') == {}
 
 
-def test_read_timeout_on_2xx_is_a_network_error(monkeypatch):
+@pytest.mark.parametrize('exc', [TimeoutError('The read operation timed out'),
+                                 ConnectionResetError('reset while reading')])
+def test_body_read_failure_after_2xx_is_still_accepted(monkeypatch, exc):
+    """Once urlopen returned, Anthropic answered 2xx: the prompt was accepted
+    and the window started. Losing the body must not turn it into a network
+    error (which would resend after a 60 s hold instead of the 30 min settle)."""
     class _Slow(_Resp):
         def read(self):
-            raise TimeoutError('The read operation timed out')
+            raise exc
 
     monkeypatch.setattr(auf, '_urlopen', lambda req, timeout=None: _Slow())
+    assert auf.send_auto_primer('AT', PROMPT, 'm1') == {}
+
+
+def test_connect_timeout_before_any_answer_is_a_network_error(monkeypatch):
+    def boom(req, timeout=None):
+        raise TimeoutError('timed out')
+
+    monkeypatch.setattr(auf, '_urlopen', boom)
     with pytest.raises(auf.UsageApiError) as ei:
         auf.send_auto_primer('AT', PROMPT, 'm1')
     assert ei.value.status is None

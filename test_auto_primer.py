@@ -817,6 +817,25 @@ def test_403_reason_with_type_and_detail(db, monkeypatch):
     assert db.get_auto_prime_global_hold()[1] == f'HTTP 403 on account {a}'
 
 
+def test_200_whose_body_times_out_counts_as_sent(db, monkeypatch):
+    """Greptile on PR #2: a read timeout after a 2xx answer must not become a
+    soft error (60 s hold, no settle) that sends a second prompt next tick."""
+    a = _add(db)
+
+    class _SlowBody(_HttpResp):
+        def read(self):
+            raise TimeoutError('The read operation timed out')
+
+    monkeypatch.setattr(auto_primer.auf, '_urlopen',
+                        lambda req, timeout=None: _SlowBody(b''))
+    out = _run(db, a)
+    assert out.kind == 'sent'
+    state = db.get_auto_prime_state(a)
+    assert state['unconfirmed'] is True
+    assert state['hold_until'] is None
+    assert state['soft_streak'] == 0
+
+
 def test_200_with_unparsable_body_counts_as_sent(db, monkeypatch):
     a = _add(db)
     _http(monkeypatch, 200, b'not json')
