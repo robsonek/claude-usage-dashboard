@@ -246,7 +246,8 @@ def test_delete_is_rose_at_rest_with_a_rose_hover_fill():
     css = _read('static/style.css')
     assert 'color:var(--crit)' in _rule(css, '.acc-menu button.danger')
     hover = _rule(css, '.acc-menu button.danger:hover,.acc-menu button.danger:focus-visible')
-    assert 'background:rgba(244,63,94,.12)' in hover
+    # Rose on its own fill stays AA: 4.56:1 at .10 (it would be 4.46:1 at .12).
+    assert 'background:rgba(244,63,94,.1)' in hover
 
 
 def test_menu_floats_and_hides():
