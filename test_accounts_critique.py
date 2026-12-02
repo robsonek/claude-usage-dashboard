@@ -566,3 +566,18 @@ def test_only_buttons_that_open_a_dialog_end_with_an_ellipsis():
     src = _read('templates/accounts.html')
     assert "confirmLabel: 'Start 5h', cancelLabel: 'Cancel'" in src
     assert "confirmLabel: 'Delete', cancelLabel: 'Cancel'" in src
+
+
+def test_row_menu_closes_when_focus_leaves_its_items_even_to_its_button():
+    """Greptile on PR #5: Shift+Tab from the first item lands on the "⋯" button,
+    which shares the menu's parent, so the old parent-contains check kept the menu
+    open with aria-expanded="true". The menu must close whenever focus leaves its
+    own items (normal focus movement is not prevented)."""
+    import os
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'templates/accounts.html'), encoding='utf-8').read()
+    handler = src[src.index("menu.addEventListener('focusout'"):]
+    handler = handler[:handler.index('});') + 3]
+    assert '!menu.contains(e.relatedTarget)' in handler
+    assert 'btn.parentElement.contains' not in handler
+    assert 'preventDefault' not in handler
