@@ -47,8 +47,11 @@ PROMPT_COOLDOWN_S = 86400
 GLOBAL_HOLD_AFTER_403_S = 3600
 
 REASON_UNCONFIRMED = 'Disabled: the message was accepted but no 5h window started.'
-REASON_401 = 'Disabled: HTTP 401 — use Refresh session, then turn Auto 5h back on.'
-REASON_404 = 'Disabled: HTTP 404 — none of the auto 5h models is available.'
+# {} is the error text: 'HTTP 401' or 'HTTP 401 <error type>'.
+_REASON_401_FMT = 'Disabled: {} — use Refresh session, then turn Auto 5h back on.'
+_REASON_404_FMT = 'Disabled: {} — none of the auto 5h models is available.'
+REASON_401 = _REASON_401_FMT.format('HTTP 401')
+REASON_404 = _REASON_404_FMT.format('HTTP 404')
 
 
 @dataclass
@@ -87,6 +90,22 @@ def claim_prompt(db, now: float, rng=random) -> Tuple[Optional[int], Optional[fl
 
 def _is_transient(status: Optional[int]) -> bool:
     return status is None or status == 429 or status >= 500
+
+
+def _error_text(status: Optional[int], error_type: Optional[str]) -> str:
+    """'HTTP 429', 'HTTP 429 rate_limit_error', or 'network error'."""
+    if status is None:
+        return 'network error'
+    return f'HTTP {status} {error_type}' if error_type else f'HTTP {status}'
+
+
+def _disable_reason(status: int, error: str, error_detail: Optional[str]) -> str:
+    """last_error for a permanent error; `error` is _error_text()."""
+    if status == 401:
+        return _REASON_401_FMT.format(error)
+    if status == 404:
+        return _REASON_404_FMT.format(error)
+    return f'Disabled: {error}: {error_detail}' if error_detail else f'Disabled: {error}'
 
 
 def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
@@ -190,6 +209,9 @@ def _send(db, account: Dict[str, Any], index: int, state: Dict[str, Any],
             auf.send_auto_primer(account['access_token'], PROMPTS[index], model)
         except auf.UsageApiError as e:
             status = e.status
+            # Set by send_auto_primer from the error body (prompt/token scrubbed).
+            error_type = getattr(e, 'error_type', None)
+            error_detail = getattr(e, 'error_detail', None)
         except Exception:
             # Failed before the request went out: give the prompt back to the
             # pool — unless an earlier attempt already carried it out.
@@ -204,6 +226,7 @@ def _send(db, account: Dict[str, Any], index: int, state: Dict[str, Any],
         if status == 404 and pos < len(MODELS) - 1:
             answered = True
             continue
+        error = _error_text(status, error_type)
         # Stop the run before any DB write, so a failing write cannot let the
         # next account send after a transient error or a 403 (either may be an
         # IP-wide penalty). The shared hold is written before the account's own
@@ -213,19 +236,13 @@ def _send(db, account: Dict[str, Any], index: int, state: Dict[str, Any],
         if _is_transient(status):
             step = LADDER_S[min(state['soft_streak'], len(LADDER_S) - 1)]
             hold = now + timedelta(seconds=step)
-            error = f'HTTP {status}' if status is not None else 'network error'
             try:
                 db.set_auto_prime_global_hold(hold, f'{error} on account {acc_id}')
             finally:
                 db.record_auto_prime_soft_failure(acc_id, hold, error)
             return Outcome('soft_error', f'{tag}: {error} on prompt #{index} '
                                          f'({model}); next try after {_utc_text(hold)}')
-        if status == 401:
-            reason = REASON_401
-        elif status == 404:
-            reason = REASON_404
-        else:
-            reason = f'Disabled: HTTP {status}'
+        reason = _disable_reason(status, error, error_detail)
         try:
             if status == 403:
                 db.set_auto_prime_global_hold(

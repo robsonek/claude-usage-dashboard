@@ -1,3 +1,4 @@
+import io
 import json
 import urllib.error
 
@@ -104,3 +105,116 @@ def test_custom_timeout_passed(monkeypatch):
     seen = _capture(monkeypatch)
     auf.send_auto_primer('AT', PROMPT, 'm1', timeout=5)
     assert seen['timeout'] == 5
+
+
+# ---- F2: error type and short message of a rejected send ----
+
+def _http_error(status, body, monkeypatch):
+    def boom(req, timeout=None):
+        fp = io.BytesIO(body) if body is not None else None
+        raise urllib.error.HTTPError(auf.MESSAGES_URL, status, 'Err', {}, fp)
+
+    monkeypatch.setattr(auf, '_urlopen', boom)
+    with pytest.raises(auf.UsageApiError) as ei:
+        auf.send_auto_primer('AT-SECRET-TOKEN', PROMPT, 'm1')
+    return ei.value
+
+
+def _error_body(etype, message):
+    return json.dumps({'type': 'error',
+                       'error': {'type': etype, 'message': message}}).encode()
+
+
+def test_error_body_type_and_detail(monkeypatch):
+    err = _http_error(400, _error_body('invalid_request_error',
+                                       'messages.0:  bad\n  request'), monkeypatch)
+    assert err.status == 400
+    assert err.error_type == 'invalid_request_error'
+    assert err.error_detail == 'messages.0: bad request'
+    assert str(err) == 'auto primer request failed: HTTP 400'
+
+
+def test_error_detail_hides_prompt_and_token(monkeypatch):
+    msg = f'cannot answer "{PROMPT}" for AT-SECRET-TOKEN'
+    err = _http_error(400, _error_body('invalid_request_error', msg), monkeypatch)
+    assert err.error_detail == 'cannot answer "[prompt]" for [token]'
+    assert PROMPT not in str(vars(err))
+    assert 'AT-SECRET-TOKEN' not in str(vars(err))
+
+
+def test_error_detail_hides_prompt_split_by_whitespace(monkeypatch):
+    split = PROMPT.replace(' ', '\n   ')
+    err = _http_error(400, _error_body('invalid_request_error', f'x {split} y'),
+                      monkeypatch)
+    assert err.error_detail == 'x [prompt] y'
+
+
+def test_error_detail_truncated_to_200(monkeypatch):
+    err = _http_error(400, _error_body('invalid_request_error', 'a' * 500), monkeypatch)
+    assert err.error_detail == 'a' * 200
+
+
+@pytest.mark.parametrize('body', [
+    b'',
+    b'not json',
+    b'<html>Forbidden</html>',
+    b'{"type": "error"}',
+    b'{"error": "oops"}',
+    b'[1, 2]',
+    b'\xff\xfe',
+    None,
+])
+def test_unusable_error_body_gives_no_fields(monkeypatch, body):
+    err = _http_error(400, body, monkeypatch)
+    assert err.status == 400
+    assert err.error_type is None
+    assert err.error_detail is None
+    assert str(err) == 'auto primer request failed: HTTP 400'
+
+
+def test_error_body_read_failure_is_guarded(monkeypatch):
+    class _Broken(io.BytesIO):
+        def read(self, *a):
+            raise OSError('connection reset')
+
+    def boom(req, timeout=None):
+        raise urllib.error.HTTPError(auf.MESSAGES_URL, 529, 'Err', {}, _Broken())
+
+    monkeypatch.setattr(auf, '_urlopen', boom)
+    with pytest.raises(auf.UsageApiError) as ei:
+        auf.send_auto_primer('AT', PROMPT, 'm1')
+    assert ei.value.status == 529
+    assert ei.value.error_type is None and ei.value.error_detail is None
+
+
+def test_non_string_error_fields_are_dropped(monkeypatch):
+    body = json.dumps({'error': {'type': 7, 'message': {'x': 1}}}).encode()
+    err = _http_error(400, body, monkeypatch)
+    assert err.error_type is None and err.error_detail is None
+
+
+# ---- F3: a 2xx answer counts as sent even with an unparsable body ----
+
+class _BodyResp(_Resp):
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+
+@pytest.mark.parametrize('body', [b'not json', b'', b'\xff\xfe'])
+def test_2xx_with_unparsable_body_is_accepted(monkeypatch, body):
+    monkeypatch.setattr(auf, '_urlopen', lambda req, timeout=None: _BodyResp(body))
+    assert auf.send_auto_primer('AT', PROMPT, 'm1') == {}
+
+
+def test_read_timeout_on_2xx_is_a_network_error(monkeypatch):
+    class _Slow(_Resp):
+        def read(self):
+            raise TimeoutError('The read operation timed out')
+
+    monkeypatch.setattr(auf, '_urlopen', lambda req, timeout=None: _Slow())
+    with pytest.raises(auf.UsageApiError) as ei:
+        auf.send_auto_primer('AT', PROMPT, 'm1')
+    assert ei.value.status is None

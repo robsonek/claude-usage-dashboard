@@ -543,12 +543,51 @@ AUTO_PRIMER_HEADERS: Dict[str, str] = {
 }
 
 
+AUTO_PRIMER_DETAIL_MAX = 200
+# Upper bound on how much of an error body is read.
+_AUTO_PRIMER_ERROR_BODY_MAX = 65536
+
+
+def _scrub_auto_primer_text(value: Any, prompt: str, access_token: str) -> Optional[str]:
+    """One-line, at most AUTO_PRIMER_DETAIL_MAX chars, with the prompt shown as
+    [prompt] and the token as [token]. None for a non-string or empty value."""
+    if not isinstance(value, str):
+        return None
+    secrets = [(s, mark) for s, mark in ((prompt, '[prompt]'), (access_token, '[token]'))
+               if s and s.strip()]
+    for secret, mark in secrets:
+        value = value.replace(secret, mark)
+    value = ' '.join(value.split())
+    for secret, mark in secrets:
+        value = value.replace(' '.join(secret.split()), mark)
+    return value[:AUTO_PRIMER_DETAIL_MAX] or None
+
+
+def _auto_primer_error_fields(e, prompt: str, access_token: str) -> tuple:
+    """(error_type, error_detail) from a /v1/messages error body, else (None, None).
+
+    Anthropic's shape: {"type": "error", "error": {"type": ..., "message": ...}}.
+    Only the error type and a short scrubbed message are kept, never the body.
+    """
+    try:
+        error = json.loads(e.read(_AUTO_PRIMER_ERROR_BODY_MAX).decode())['error']
+        if not isinstance(error, dict):
+            return None, None
+    except Exception:
+        return None, None
+    return (_scrub_auto_primer_text(error.get('type'), prompt, access_token),
+            _scrub_auto_primer_text(error.get('message'), prompt, access_token))
+
+
 def send_auto_primer(access_token: str, prompt: str, model: str,
                      timeout: float = HTTP_TIMEOUT) -> Dict[str, Any]:
     """POST one short prompt shaped like a Claude Code CLI request (auto 5h start).
 
     Raises UsageApiError(status=...) on failure. Error messages never contain the
-    prompt, the request/response body or the token.
+    prompt, the request/response body or the token. On an HTTP error the raised
+    error also carries `error_type` and `error_detail` (Anthropic's error type
+    and a short message with the prompt and token scrubbed out), or None each.
+    A 2xx answer whose body does not parse still counts as accepted ({}).
     """
     body = json.dumps({
         'model': model,
@@ -561,10 +600,17 @@ def send_auto_primer(access_token: str, prompt: str, model: str,
     req = urllib.request.Request(MESSAGES_URL, data=body, method='POST', headers=headers)
     try:
         with _urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode())
+            raw = resp.read()
     except urllib.error.HTTPError as e:
-        raise UsageApiError(
-            f'auto primer request failed: HTTP {e.code}', status=e.code) from e
+        err = UsageApiError(f'auto primer request failed: HTTP {e.code}', status=e.code)
+        err.error_type, err.error_detail = _auto_primer_error_fields(
+            e, prompt, access_token)
+        raise err from e
     except Exception as e:
         raise UsageApiError(
             f'auto primer request failed: {type(e).__name__}', status=None) from e
+    try:
+        parsed = json.loads(raw.decode())
+    except ValueError:      # JSONDecodeError and UnicodeDecodeError
+        return {}
+    return parsed if isinstance(parsed, dict) else {}

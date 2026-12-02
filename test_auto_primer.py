@@ -5,7 +5,10 @@ primer._session_status reads the real clock, so usage samples use far-away reset
 times (PAST = window ended, FUTURE = window running); the injected `now` only
 drives the state arithmetic (hold / settle / unconfirmed / prompt locks).
 """
+import io
+import json
 import random
+import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -592,7 +595,8 @@ def test_prompt_text_never_in_messages_or_errors(db, monkeypatch, script, kind):
     assert out.kind == kind
     assert f'prompt #{idx}' in out.message
     state = db.get_auto_prime_state(a)
-    for text in (out.message, state['last_error'] or ''):
+    hold = db.get_auto_prime_global_hold()
+    for text in (out.message, state['last_error'] or '', hold[1] if hold else ''):
         assert prompt not in text
         assert TOKEN not in text
 
@@ -709,3 +713,115 @@ def test_global_hold_write_failure_still_records_account_state(db, monkeypatch,
         _run(db, a, run_state=rs)
     assert rs.stopped is True
     assert calls == [writer]
+
+
+# ---- F2: error type and short message kept; F3: 2xx with an unparsable body ----
+
+class _HttpResp:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        return self.body
+
+
+def _http(monkeypatch, status, body=b''):
+    """Run the real send_auto_primer against a fake _urlopen answering status/body."""
+    calls = []
+
+    def fake(req, timeout=None):
+        calls.append(req)
+        if status >= 400:
+            raise urllib.error.HTTPError(req.full_url, status, 'Err', {}, io.BytesIO(body))
+        return _HttpResp(body)
+
+    monkeypatch.setattr(auto_primer.auf, '_urlopen', fake)
+    return calls
+
+
+def _err_body(etype, message):
+    return json.dumps({'type': 'error',
+                       'error': {'type': etype, 'message': message}}).encode()
+
+
+def test_400_keeps_type_and_scrubbed_detail(db, monkeypatch):
+    a = _add(db)
+    idx = 77
+    prompt = PROMPTS[idx]
+    _http(monkeypatch, 400, _err_body(
+        'invalid_request_error', f'messages.0.content: "{prompt}" rejected ({TOKEN})'))
+    out = _run(db, a, rng=_Pick(idx))
+    assert out.kind == 'disabled'
+    last_error = db.get_auto_prime_state(a)['last_error']
+    assert last_error.startswith('Disabled: HTTP 400 invalid_request_error: ')
+    assert last_error == ('Disabled: HTTP 400 invalid_request_error: '
+                          'messages.0.content: "[prompt]" rejected ([token])')
+    assert last_error in out.message
+    for text in (last_error, out.message):
+        assert prompt not in text
+        assert TOKEN not in text
+
+
+@pytest.mark.parametrize('body', [b'', b'not json', b'<html>blocked</html>'])
+def test_400_without_usable_body_keeps_old_reason(db, monkeypatch, body):
+    a = _add(db)
+    _http(monkeypatch, 400, body)
+    out = _run(db, a)
+    assert out.kind == 'disabled'
+    assert db.get_auto_prime_state(a)['last_error'] == 'Disabled: HTTP 400'
+
+
+def test_429_soft_error_keeps_type(db, monkeypatch):
+    a = _add(db)
+    _http(monkeypatch, 429, _err_body('rate_limit_error', 'Too many requests'))
+    out = _run(db, a, rng=_Pick(4))
+    assert out.kind == 'soft_error'
+    assert db.get_auto_prime_state(a)['last_error'] == 'HTTP 429 rate_limit_error'
+    assert out.message.startswith(f'auto 5h: account {a}: HTTP 429 rate_limit_error '
+                                  'on prompt #4')
+    assert db.get_auto_prime_global_hold()[1] == (
+        f'HTTP 429 rate_limit_error on account {a}')
+
+
+def test_401_keeps_guidance_and_type(db, monkeypatch):
+    a = _add(db)
+    _http(monkeypatch, 401, _err_body('authentication_error', 'invalid token'))
+    assert _run(db, a).kind == 'disabled'
+    assert db.get_auto_prime_state(a)['last_error'] == (
+        'Disabled: HTTP 401 authentication_error — use Refresh session, then turn '
+        'Auto 5h back on.')
+
+
+def test_404_on_all_models_keeps_reason_and_type(db, monkeypatch):
+    a = _add(db)
+    calls = _http(monkeypatch, 404, _err_body('not_found_error', 'model: x'))
+    assert _run(db, a).kind == 'disabled'
+    assert len(calls) == len(auto_primer.MODELS)
+    assert db.get_auto_prime_state(a)['last_error'] == (
+        'Disabled: HTTP 404 not_found_error — none of the auto 5h models is available.')
+
+
+def test_403_reason_with_type_and_detail(db, monkeypatch):
+    a = _add(db)
+    _http(monkeypatch, 403, _err_body('permission_error', 'Request not allowed'))
+    out = _run(db, a)
+    assert out.kind == 'disabled'
+    assert db.get_auto_prime_state(a)['last_error'] == (
+        'Disabled: HTTP 403 permission_error: Request not allowed')
+    assert db.get_auto_prime_global_hold()[1] == f'HTTP 403 on account {a}'
+
+
+def test_200_with_unparsable_body_counts_as_sent(db, monkeypatch):
+    a = _add(db)
+    _http(monkeypatch, 200, b'not json')
+    out = _run(db, a)
+    assert out.kind == 'sent'
+    state = db.get_auto_prime_state(a)
+    assert state['unconfirmed'] is True
+    assert state['last_ok_at'] == NOW
