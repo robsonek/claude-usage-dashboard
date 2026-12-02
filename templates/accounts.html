@@ -6,6 +6,8 @@
     <title>Accounts · Claude Usage</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+    {#- Time formats shared with the dashboard, for the usage readouts (deferred: never holds up the page). -#}
+    <script src="{{ url_for('static', filename='dashboard-logic.js') }}?v={{ version }}" defer></script>
 </head>
 <body class="accounts-page">
 <div class="dashboard">
@@ -70,6 +72,9 @@
             {% endif %}
             {#- Cut to one line by CSS; the whole text opens on focus or a tap. -#}
             {% if a.last_error %}<span class="acc-error" tabindex="0" title="{{ a.last_error }}"><span class="sr-only">Last poll error: </span><span aria-hidden="true">⚠</span> {{ a.last_error }}</span>{% endif %}
+            {#- Usage readout, filled from /api/accounts after load: one line on wide
+                screens, screen-reader text elsewhere. -#}
+            {% if a.is_active %}<span class="acc-usage" data-id="{{ a.id }}"></span>{% endif %}
             <span class="acc-actions">
                 {% if a.is_active %}
                 <button class="primer" onclick="startSession({{ a.id }})" aria-describedby="acc-name-{{ a.id }}">Start 5h…</button>
@@ -913,6 +918,99 @@ document.querySelectorAll('.auto-toggle[data-auto-at]').forEach(btn => {
     const tip = document.getElementById(`acc-auto-tip-${btn.dataset.id}`);
     if (tip) tip.textContent = btn.title;
 });
+// --- Usage readout per active row: "5h 12% · wk 40% · ↻ 14:20" (% used, then
+// the next reset in local time). Colour as on the dashboard: rose only when a
+// limit is exhausted, amber when it is tight (<= 20% left), emerald otherwise,
+// grey without a current reading. The full detail is the tooltip and the
+// screen-reader text. Formats come from dashboard-logic.js (deferred).
+const USAGE_TIGHT_LEFT = 20;
+const USAGE_STALE_MIN = 30;             // the collector reads every 2 min; older is history
+function usageSeverity(remaining, resetsAt, now) {
+    if (remaining === null || remaining === undefined || !isFinite(remaining)) return 'none';
+    const hrs = hoursUntil(resetsAt, now);
+    if (hrs !== null && hrs <= 0) return 'none';      // reset due: the reading is over
+    if (remaining <= 0) return 'critical';
+    return remaining <= USAGE_TIGHT_LEFT ? 'warning' : 'ok';
+}
+// Short time for the row: "14:20" today, "Thu 09:00" on another day.
+function fmtUsageTime(ts, now) {
+    const d = parseTs(ts);
+    if (!d) return null;
+    const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    return d.toDateString() === (now || new Date()).toDateString() ? time : `${WEEKDAYS[d.getDay()]} ${time}`;
+}
+// One account from /api/accounts -> the visible parts (session, weekly), the
+// next reset of those two, and the full detail as lines (per-model limit too).
+function usageReadout(a, now) {
+    now = now || new Date();
+    const ageH = hoursUntil(a.last_reading_at, now);
+    const stale = ageH === null || -ageH * 60 > USAGE_STALE_MIN;
+    const limits = [
+        {short: '5h', name: '5-hour', remaining: a.session_remaining, resetsAt: a.session_resets_at},
+        {short: 'wk', name: 'Weekly', remaining: a.weekly_remaining, resetsAt: a.weekly_resets_at},
+    ];
+    if (a.model_remaining !== null && a.model_remaining !== undefined) {
+        limits.push({short: null, name: capitalize(a.model_name) || 'Model',
+                     remaining: a.model_remaining, resetsAt: a.model_resets_at});
+    }
+    const WORDS = {critical: ' (limit reached)', warning: ' (tight)'};
+    const parts = [], lines = [];
+    let next = null;
+    for (const l of limits) {
+        const has = l.remaining !== null && l.remaining !== undefined && isFinite(l.remaining);
+        const used = has ? Math.round(100 - l.remaining) : null;
+        const sev = stale ? 'none' : usageSeverity(l.remaining, l.resetsAt, now);
+        if (l.short) parts.push({text: `${l.short} ${has ? used + '%' : '—'}`, cls: sev});
+        const hrs = hoursUntil(l.resetsAt, now);
+        if (l.short && hrs !== null && hrs > 0 && (next === null || hrs < next.hrs)) next = {hrs, at: l.resetsAt};
+        if (!has) { lines.push(`${l.name}: no reading`); continue; }
+        const when = hrs === null ? (used <= 0 ? 'no active window' : 'no reset time')
+            : hrs <= 0 ? 'reset due' : `resets ${fmtAbs(l.resetsAt, now)}`;
+        lines.push(`${l.name}: ${used}% used${WORDS[sev] || ''}, ${when}`);
+    }
+    lines.push(a.last_reading_at
+        ? `Last reading ${fmtAgo(a.last_reading_at, now)}${stale ? ' (out of date)' : ''}`
+        : 'No reading yet');
+    return {parts, next: next ? fmtUsageTime(next.at, now) : null, lines};
+}
+function fillUsageReadout(el, a, now) {
+    const r = usageReadout(a, now);
+    const span = (cls, text) => {
+        const s = document.createElement('span');
+        s.className = cls;
+        s.textContent = text;
+        return s;
+    };
+    const vis = span('u-vis', '');
+    vis.setAttribute('aria-hidden', 'true');           // the sentence below says it in words
+    r.parts.forEach((p, i) => {
+        if (i) vis.append(span('u-sep', ' · '));
+        vis.append(span(`u-val ${p.cls}`, p.text));
+    });
+    if (r.next) vis.append(span('u-sep', ' · '), span('u-next', `↻ ${r.next}`));
+    el.title = r.lines.join('\n');
+    el.replaceChildren(vis, span('sr-only', `Usage: ${r.lines.join('; ')}.`));
+}
+// One read of /api/accounts after load. Any failure (no answer, an expired
+// login, a server error) leaves the readouts empty: they are extra, never in
+// the way of the page.
+async function loadUsageReadouts() {
+    const els = [...document.querySelectorAll('.acc-usage[data-id]')];
+    if (!els.length || typeof parseTs !== 'function') return;
+    try {
+        const r = await fetch('/api/accounts');
+        if (!r.ok) return;
+        const byId = new Map((await r.json()).map(a => [String(a.id), a]));
+        const now = new Date();
+        els.forEach(el => {
+            const a = byId.get(el.dataset.id);
+            if (a) fillUsageReadout(el, a, now);
+        });
+    } catch (e) {
+        // left empty
+    }
+}
+document.addEventListener('DOMContentLoaded', loadUsageReadouts);
 </script>
 </body>
 </html>

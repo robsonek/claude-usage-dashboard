@@ -464,3 +464,18 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
   /* Open chips wrap inside the row on phones */
   .accounts-page .acc-age:focus{max-width:100%}
 }
+
+/* Accounts page: usage readout per active row ("5h 12% · wk 40% · ↻ 14:20").
+   Screen-reader text by default, so phone and tablet rows keep their height;
+   on wide screens one mono line just left of the actions, which gives way
+   (ellipsis) before the buttons would wrap. */
+.accounts-page .acc-usage{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.accounts-page .acc-usage .u-val{color:var(--mid)}
+.accounts-page .acc-usage .u-val.ok{color:var(--ok)}
+.accounts-page .acc-usage .u-val.warning{color:var(--warn)}
+.accounts-page .acc-usage .u-val.critical{color:var(--crit)}
+.accounts-page .acc-usage .u-sep,.accounts-page .acc-usage .u-next{color:var(--label)}
+@media(min-width:1000px){
+  .accounts-page .acc-usage{position:static;width:auto;height:auto;margin:0 0 0 auto;clip:auto;flex:0 4 auto;min-width:0;text-overflow:ellipsis;font-family:var(--mono);font-size:.72rem;font-variant-numeric:tabular-nums;cursor:default}
+  .accounts-page .acc-usage+.acc-actions{margin-left:0}
+}
