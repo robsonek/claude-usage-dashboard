@@ -419,8 +419,13 @@ def _accounts_with_grant_age(db):
 @login_required
 def accounts_page():
     """Account management UI."""
+    db = get_db()
+    accounts = _accounts_with_grant_age(db)
+    states = db.get_auto_prime_states()
+    for acc in accounts:
+        acc['auto'] = states.get(acc['id'])
     return render_template('accounts.html', version=config.VERSION,
-                           accounts=_accounts_with_grant_age(get_db()),
+                           accounts=accounts,
                            grant_warn_days=GRANT_AGE_WARN_DAYS)
 
 
@@ -576,6 +581,11 @@ def accounts_op(account_id, op):
                         'result': result['result'],
                         'next_available_at': result['next_available_at'],
                         'cleared': result.get('cleared', [])})
+    elif op == 'auto_prime':
+        enabled = request.form.get('enabled') == '1'
+        if not db.set_auto_prime_enabled(account_id, enabled):
+            return jsonify({'error': 'No such account.'}), 404
+        return jsonify({'ok': True, 'enabled': enabled})
     else:
         return jsonify({'error': 'unknown op'}), 400
     return jsonify({'ok': True})

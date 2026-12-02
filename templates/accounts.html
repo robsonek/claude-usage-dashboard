@@ -48,6 +48,9 @@
                 {% if a.is_active %}
                 <button class="primer" onclick="startSession({{ a.id }})">Start 5h</button>
                 <button class="primer" onclick="resetLimit({{ a.id }})">Limit resets</button>
+                {% set auto = a.get('auto') %}
+                {% set auto_on = auto and auto.enabled %}
+                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
                 {% endif %}
                 <button class="reauth" data-email="{{ a.email }}" data-label="{{ a.label }}">Refresh session</button>
                 {% if a.is_active %}
@@ -57,6 +60,16 @@
                 {% endif %}
                 <button class="rename-btn" data-id="{{ a.id }}" data-label="{{ a.label }}">Rename</button>
                 <button class="danger" onclick="delAcc({{ a.id }})">Delete</button>
+                {% if a.is_active and auto %}
+                {% if auto.enabled %}
+                <span class="acc-auto"
+                      data-ok-at="{{ auto.last_ok_at.isoformat() if auto.last_ok_at else '' }}"
+                      data-hold-until="{{ auto.hold_until.isoformat() if auto.hold_until else '' }}"
+                      data-error="{{ auto.last_error or '' }}">auto: on — starts the next window when this one ends</span>
+                {% elif auto.last_error %}
+                <span class="acc-auto">auto: {{ auto.last_error }}</span>
+                {% endif %}
+                {% endif %}
             </span>
         </div>
         {% else %}
@@ -660,6 +673,47 @@ document.querySelectorAll('.reauth').forEach(btn => {
 // break out of an inline handler; the current label pre-fills the prompt modal.
 document.querySelectorAll('.rename-btn').forEach(btn => {
     btn.addEventListener('click', () => renameAcc(btn.dataset.id, btn.dataset.label));
+});
+// Auto 5h toggle: data-id/data-enabled read via dataset (never inlined into JS).
+async function toggleAuto(btn) {
+    const turnOn = btn.dataset.enabled !== '1';
+    if (turnOn) {
+        const ok = await confirmDialog({
+            title: 'Turn on Auto 5h?',
+            body: 'Whenever this account\'s 5-hour window ends, the collector sends one short, randomly drawn prompt to start the next one.',
+            confirmLabel: 'Turn on', cancelLabel: 'Cancel'});
+        if (!ok) return;
+    }
+    try {
+        const r = await fetch(`/accounts/${btn.dataset.id}/auto_prime`, {method:'POST',
+            headers:{'Content-Type':'application/x-www-form-urlencoded'},
+            body:new URLSearchParams({enabled: turnOn ? '1' : '0'})});
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) { showToast(data.error || 'Could not change Auto 5h.', 'err'); return; }
+        showToast(turnOn ? 'Auto 5h turned on.' : 'Auto 5h turned off.', 'ok');
+        location.reload();
+    } catch (e) {
+        showToast('Could not change Auto 5h.', 'err');
+    }
+}
+document.querySelectorAll('.auto-toggle').forEach(btn => {
+    btn.addEventListener('click', () => toggleAuto(btn));
+});
+// Auto 5h status line: format the ISO timestamps in local time.
+function fmtAutoTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return iso;
+    const hm = d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hour12:false});
+    return d.toDateString() === new Date().toDateString()
+        ? hm : d.toLocaleDateString([], {day:'2-digit', month:'short'}) + ' ' + hm;
+}
+document.querySelectorAll('.acc-auto[data-ok-at]').forEach(el => {
+    const hold = el.dataset.holdUntil, ok = el.dataset.okAt, err = el.dataset.error;
+    if (hold && new Date(hold) > new Date()) {
+        el.textContent = 'auto: waiting after error until ' + fmtAutoTime(hold) + (err ? ' (' + err + ')' : '');
+    } else if (ok) {
+        el.textContent = 'auto: last start ' + fmtAutoTime(ok);
+    }
 });
 </script>
 </body>
