@@ -233,3 +233,21 @@ def test_forecast_row_keeps_at_reset_otherwise():
     full = _row("used: 100, severity: 'critical', prediction: {runs_out_before_reset: false, "
                 "forecast_severity: 'critical', predicted_at_reset: 163}")
     assert full['value'] == '~100%' and full['cls'] == 'critical'
+
+
+def test_pace_fraction_for_the_even_pace_tick():
+    # 7d period that started 42h ago: 25% of the way to the reset.
+    assert js("L.paceFraction('2026-12-06T18:00:00Z', '2026-11-29T18:00:00Z', 168, NOW)") == 0.25
+    # no stored period start: fall back to the period length (5h session, 1h left)
+    assert js("L.paceFraction('2026-12-01T13:00:00Z', null, 5, NOW)") == 0.8
+    assert js("L.paceFraction('2026-12-01T11:00:00Z', null, 5, NOW)") == 1          # clamped
+    assert js("L.paceFraction(null, null, 5, NOW)") is None
+
+
+def test_resets_cell_is_relative_with_absolute_title():
+    assert js("L.resetsCell('2026-12-06T23:00:00Z', NOW)") == \
+        {'text': '5d 11h', 'title': 'Resets Sun 6 Dec, 23:00'}
+    assert js("L.resetsCell('2026-12-01T11:00:00Z', NOW)") == \
+        {'text': 'reset due', 'title': 'Reset was due 11:00'}
+    assert js("L.resetsCell(null, NOW, 'not started')") == {'text': 'not started', 'title': ''}
+    assert js("L.resetsCell(null, NOW)") == {'text': '--', 'title': ''}

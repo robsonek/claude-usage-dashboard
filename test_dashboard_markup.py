@@ -48,8 +48,10 @@ def test_main_landmark_and_heading_order(page):
     h1 = re.search(r'<h1.*?</h1>', page, re.S).group(0)
     # The version chip stays visible but out of the heading's accessible name.
     assert re.search(r'class="version-badge"[^>]*aria-hidden="true"', h1)
-    for section in ('Accounts', 'Time range', 'History'):
+    for section in ('Accounts', 'History'):
         assert re.search(r'<h2 class="section-label[^"]*"[^>]*>\s*' + section, page), section
+    # Round 2: the time range is a labelled group in the History header, not its own section.
+    assert 'role="group" aria-label="Time range"' in page
     assert re.search(r'<h2[^>]*id="selected-account"', page)
     assert len(re.findall(r'<h3 class="status-name"', page)) == 3   # one card per limit
     assert len(re.findall(r'<h3 class="chart-title"', page)) == 3

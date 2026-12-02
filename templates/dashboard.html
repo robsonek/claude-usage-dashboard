@@ -74,6 +74,7 @@
                         <div class="status-value"><span id="{{ key }}-used">--</span><span class="u">% used</span><span class="stale-badge" id="{{ key }}-stale" hidden></span></div>
                         <div class="progress-container" aria-hidden="true">
                             <div class="progress-bar" id="{{ key }}-progress"></div>
+                            <span class="pace-tick" id="{{ key }}-tick" hidden></span>
                         </div>
                         <dl class="pred-kv">
                             <dt>Trend</dt><dd id="{{ key }}-trend">--</dd>
@@ -85,17 +86,16 @@
                 </div>
             </section>
 
-            <section aria-labelledby="range-heading">
-                <h2 class="section-label" id="range-heading">Time range</h2>
-                <div class="chart-controls" role="group" aria-labelledby="range-heading">
-                    {% for hours, label in [(1, '1h'), (6, '6h'), (24, '24h'), (72, '3d'), (168, '7d'), (336, '14d'), (720, '1m'), (1440, '2m')] %}
-                    <button type="button" class="time-btn{{ ' active' if hours == 24 }}" data-hours="{{ hours }}" aria-pressed="{{ 'true' if hours == 24 else 'false' }}">{{ label }}</button>
-                    {% endfor %}
-                </div>
-            </section>
-
             <section aria-labelledby="history-heading">
-                <h2 class="section-label" id="history-heading">History</h2>
+                <!-- The time range belongs to the charts: its buttons sit in the History header. -->
+                <div class="section-label-row history-head">
+                    <h2 class="section-label" id="history-heading">History</h2>
+                    <div class="chart-controls" role="group" aria-label="Time range">
+                        {% for hours, label in [(1, '1h'), (6, '6h'), (24, '24h'), (72, '3d'), (168, '7d'), (336, '14d'), (720, '1m'), (1440, '2m')] %}
+                        <button type="button" class="time-btn{{ ' active' if hours == 24 }}" data-hours="{{ hours }}" aria-pressed="{{ 'true' if hours == 24 else 'false' }}">{{ label }}</button>
+                        {% endfor %}
+                    </div>
+                </div>
                 <p class="load-error" id="charts-error" hidden></p>
                 <div class="charts">
                     {% for key, title in [('weekly', 'Weekly usage (% used)'), ('session', 'Session usage (% used)'), ('model', 'Model usage (% used)')] %}

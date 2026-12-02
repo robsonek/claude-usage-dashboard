@@ -130,3 +130,28 @@ def test_card_hover_is_neutral_and_pointer_only(css):
     m = re.search(r'@media\(hover:hover\)\{(.*?)\n\}', css, re.S)
     assert m and '.acc-mini:not(.active):hover{' in m.group(1)
     assert 'accent' not in m.group(1)                        # neutral, not the selected look
+
+
+# 6. Polish
+def test_limit_meters_have_the_even_pace_tick(page, js, css):
+    for key in ('weekly', 'session', 'model'):
+        assert f'<span class="pace-tick" id="{key}-tick" hidden></span>' in page
+    assert js.count('paceFraction(') == 2                   # account meters and limit cards
+    assert '.acc-mini-tick,.pace-tick{' in css
+    assert 'overflow:hidden' not in _rule(css, '.progress-container')   # the tick overhangs the track
+
+
+def test_resets_value_is_relative_with_absolute_title(js):
+    assert "$(prefix + '-reset').title = resets.title" in js
+    assert 'resetsCell(q.resets_at' in js
+
+
+def test_time_range_buttons_sit_in_the_history_header(page, css):
+    history = page[page.index('aria-labelledby="history-heading"'):]
+    head = history[:history.index('id="charts-error"')]
+    assert 'id="history-heading">History</h2>' in head
+    assert 'class="chart-controls" role="group" aria-label="Time range"' in head
+    assert len(re.findall(r'class="time-btn', head)) == 8
+    assert 'range-heading' not in page
+    # phone keeps the 4x2 grid of 44px targets
+    assert 'grid-template-columns:repeat(4,1fr)' in css and 'min-height:44px;padding:0;font-size:.74rem' in css

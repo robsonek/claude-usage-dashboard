@@ -154,6 +154,26 @@ function limitVerdict({ used, resetsAt, prediction, blockedBy, now }) {
     return { cls, text: `Lasts to reset · ~${spare}% to spare` };
 }
 
+// Where an even burn rate would put the meter now (0..1), for the amber
+// even-pace tick on account and limit meters; null without a reset time.
+function paceFraction(resetsAt, periodStart, periodHours, now) {
+    const reset = parseTs(resetsAt);
+    if (!reset) return null;
+    const resetMs = reset.getTime();
+    const startTs = parseTs(periodStart);
+    const startMs = startTs ? startTs.getTime() : resetMs - periodHours * 3600000;
+    const frac = ((now || new Date()).getTime() - startMs) / (resetMs - startMs);
+    return isFinite(frac) ? Math.max(0, Math.min(1, frac)) : null;
+}
+
+// The Resets value: relative time ("5d 11h"), the absolute time in its title.
+function resetsCell(resetsAt, now, idleText) {
+    const hrs = hoursUntil(resetsAt, now);
+    if (hrs === null) return { text: idleText || '--', title: '' };
+    if (hrs <= 0) return { text: 'reset due', title: `Reset was due ${fmtAbs(resetsAt, now)}` };
+    return { text: fmtRel(hrs), title: `Resets ${fmtAbs(resetsAt, now)}` };
+}
+
 // The forecast row of a limit card: "Runs out <time>" (amber) when the limit
 // is forecast to run out before its reset, otherwise "At reset ~N%" in the
 // limit's severity colour. A blocked limit's forecast is muted (cls '').
@@ -283,5 +303,5 @@ function hasPoints(data) {
 if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
-                       idealLine, capitalize, forecastRow, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
+                       idealLine, capitalize, forecastRow, paceFraction, resetsCell, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
 }

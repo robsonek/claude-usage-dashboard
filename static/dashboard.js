@@ -2,7 +2,7 @@
 // Pure helpers (time formats, verdicts, even-pace line) live in dashboard-logic.js,
 // loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
 // hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
-// xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS,
+// xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, paceFraction, resetsCell,
 // accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
@@ -136,16 +136,13 @@ function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHou
     const val = el('span', 'm-val ' + (blocked ? 'none' : cls), `${used}%`);
     const eta = el('span', 'm-eta');
     if (resetsAt) {
-        const hrs = hoursUntil(resetsAt);
-        eta.textContent = hrs > 0 ? fmtRel(hrs) : 'reset due';
+        eta.textContent = resetsCell(resetsAt).text;
         // Pace tick: where the bar would be now at an even burn rate
         // (mirrors the charts' amber Even pace line).
-        const reset = new Date(resetsAt).getTime();
-        const start = periodStart ? new Date(periodStart).getTime() : reset - periodHours * 3600000;
-        const frac = (Date.now() - start) / (reset - start);
-        if (isFinite(frac)) {
+        const frac = paceFraction(resetsAt, periodStart, periodHours);
+        if (frac !== null) {
             const tick = el('span', 'acc-mini-tick');
-            tick.style.left = (Math.max(0, Math.min(1, frac)) * 100) + '%';
+            tick.style.left = (frac * 100) + '%';
             track.append(tick);
         }
     }
@@ -371,6 +368,7 @@ function accountQuery() {
 // ---- Limit cards: one per limit, the reading plus its forecast ----
 const LIMIT_KEYS = ['weekly', 'session', 'model'];
 const API_KEY = { weekly: 'weekly', session: 'session', model: 'model_specific' };
+const PERIOD_HOURS = { weekly: 168, session: 5, model: 168 };
 let currentLimits = null;        // /api/current limits (null = no reading)
 let currentPredictions = {};     // /api/prediction
 
@@ -427,7 +425,9 @@ function setStatusCard(prefix, q, p, blockedBy) {
         $(prefix + '-used').textContent = '--';
         bar.className = 'progress-bar';
         bar.style.width = '0%';
+        $(prefix + '-tick').hidden = true;
         for (const kv of ['trend', 'at-reset', 'reset']) $(`${prefix}-${kv}`).textContent = '--';
+        $(prefix + '-reset').title = '';
         $(prefix + '-at-reset').className = '';
         $(prefix + '-at-reset').title = '';
         $(prefix + '-at-reset-label').textContent = 'At reset';
@@ -450,6 +450,11 @@ function setStatusCard(prefix, q, p, blockedBy) {
     $(prefix + '-used').textContent = used === null ? '--' : used.toFixed(1);
     bar.className = 'progress-bar' + (state ? ' ' + state : '');
     bar.style.width = (used === null ? 0 : Math.max(0, Math.min(used, 100))) + '%';
+    // The same amber even-pace tick as the account meters.
+    const tick = $(prefix + '-tick');
+    const frac = paceFraction(q.resets_at, q.period_start_at, PERIOD_HOURS[prefix]);
+    tick.hidden = frac === null;
+    if (frac !== null) tick.style.left = (frac * 100) + '%';
 
     const forecast = p && !p.low_confidence && !p.stale_data;
     $(prefix + '-trend').textContent = forecast && p.trend_per_hour !== null
@@ -462,8 +467,10 @@ function setStatusCard(prefix, q, p, blockedBy) {
     atReset.textContent = row.value;
     atReset.title = row.title;
     atReset.className = row.cls ? 'at-reset-' + row.cls : '';
-    $(prefix + '-reset').textContent = q.resets_at ? fmtAbs(q.resets_at)
-        : (prefix === 'session' ? 'not started' : '--');
+    // Relative like the account cards ("5d 11h"); the absolute time is the title.
+    const resets = resetsCell(q.resets_at, undefined, prefix === 'session' ? 'not started' : '--');
+    $(prefix + '-reset').textContent = resets.text;
+    $(prefix + '-reset').title = resets.title;
     setStaleBadge(prefix, q);
 }
 
