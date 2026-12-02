@@ -553,13 +553,13 @@ def _scrub_auto_primer_text(value: Any, prompt: str, access_token: str) -> Optio
     [prompt] and the token as [token]. None for a non-string or empty value."""
     if not isinstance(value, str):
         return None
-    secrets = [(s, mark) for s, mark in ((prompt, '[prompt]'), (access_token, '[token]'))
-               if s and s.strip()]
-    for secret, mark in secrets:
-        value = value.replace(secret, mark)
+    hidden = [(s, mark) for s, mark in ((prompt, '[prompt]'), (access_token, '[token]'))
+              if s and s.strip()]
+    for text, mark in hidden:
+        value = value.replace(text, mark)
     value = ' '.join(value.split())
-    for secret, mark in secrets:
-        value = value.replace(' '.join(secret.split()), mark)
+    for text, mark in hidden:
+        value = value.replace(' '.join(text.split()), mark)
     return value[:AUTO_PRIMER_DETAIL_MAX] or None
 
 

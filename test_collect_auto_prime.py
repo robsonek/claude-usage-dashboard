@@ -157,3 +157,32 @@ def test_auto_failure_on_one_account_does_not_stop_the_next(db, monkeypatch, cap
     assert db.get_auto_prime_state(a)['last_error'] is None
     assert db.get_auto_prime_state(b)['last_error'] is None
     assert f'WARN: auto 5h for account {a} failed: RuntimeError: boom' in capsys.readouterr().err
+
+
+def test_rejected_send_logs_no_prompt_or_token(db, monkeypatch, capsys):
+    import io
+    import json
+    import urllib.error
+    a = _add(db, 'a@x.com')
+    db.set_auto_prime_enabled(a, True)
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: _sample())
+    sent = []
+
+    def fake_urlopen(req, timeout=None):
+        prompt = json.loads(req.data)['messages'][0]['content']
+        sent.append(prompt)
+        body = json.dumps({'type': 'error', 'error': {
+            'type': 'invalid_request_error',
+            'message': f'bad content "{prompt}" for token AT'}}).encode()
+        raise urllib.error.HTTPError(req.full_url, 400, 'Bad', {}, io.BytesIO(body))
+
+    monkeypatch.setattr(collect_all.auf, '_urlopen', fake_urlopen)
+    assert collect_all.run(db) == 0
+    err = capsys.readouterr().err
+    assert len(sent) == 1
+    assert 'WARN: auto 5h: account' in err
+    assert 'invalid_request_error' in err
+    assert sent[0] not in err
+    last_error = db.get_auto_prime_state(a)['last_error']
+    assert sent[0] not in last_error
+    assert '"[prompt]" for token [token]' in last_error

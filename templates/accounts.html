@@ -63,7 +63,7 @@
                 {% if a.is_active and auto %}
                 {% if auto.enabled %}
                 {% set st = a.get('auto_status') or {'kind': 'on'} %}
-                <span class="acc-auto" data-kind="{{ st.kind }}"
+                <span class="acc-auto"
                       data-ok-at="{{ auto.last_ok_at.isoformat(timespec='seconds') if auto.last_ok_at else '' }}"
                       data-hold-until="{{ auto.hold_until.isoformat(timespec='seconds') if auto.hold_until else '' }}"
                       data-global-until="{{ global_hold[0].isoformat(timespec='seconds') if global_hold else '' }}">
