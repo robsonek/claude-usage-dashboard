@@ -63,7 +63,8 @@ def test_blocked_account_dims_only_the_other_meters(js, css):
 
 
 def test_blocked_forecast_value_is_muted(js):
-    assert "!blocked ? 'at-reset-'" in js or "blocked ? ''" in js
+    # forecastRow (tested under node) returns cls '' for a blocked limit.
+    assert 'forecastRow({ prediction: p, severity: v.cls, blocked })' in js
 
 
 def test_active_card_rose_is_lighter(css):
@@ -95,3 +96,18 @@ def test_account_bar_is_a_fixed_column_grid(css):
     assert 'display:grid' in bar
     assert 'grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))' in bar
     assert 'flex:1 1 250px' not in css                      # cards no longer stretch to fill a row
+
+
+# 4. Clarify
+def test_runs_out_row_replaces_at_reset(page, js):
+    for key in ('weekly', 'session', 'model'):
+        assert f'<dt id="{key}-at-reset-label">At reset</dt>' in page
+    assert "$(prefix + '-at-reset-label').textContent = row.label" in js
+    assert 'atReset.title = row.title' in js
+
+
+def test_target_is_called_even_pace(page, js):
+    assert "label: 'Even pace'" in js
+    assert "label: 'Target'" not in js
+    assert 'Target' not in page
+    assert "'; Even pace line shown.'" in js               # chart text alternative

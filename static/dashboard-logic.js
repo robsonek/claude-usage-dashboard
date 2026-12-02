@@ -1,5 +1,5 @@
 // Dashboard logic without DOM or Chart.js: time formats, verdict sentences and
-// the Target line. Loaded as a plain script by the dashboard (functions become
+// the even-pace line. Loaded as a plain script by the dashboard (functions become
 // globals) and required by the tests under node (CommonJS guard at the end).
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -154,6 +154,26 @@ function limitVerdict({ used, resetsAt, prediction, blockedBy, now }) {
     return { cls, text: `Lasts to reset · ~${spare}% to spare` };
 }
 
+// The forecast row of a limit card: "Runs out <time>" (amber) when the limit
+// is forecast to run out before its reset, otherwise "At reset ~N%" in the
+// limit's severity colour. A blocked limit's forecast is muted (cls '').
+// Usage cannot pass 100%, so an exhausted limit never shows more at reset.
+function forecastRow({ prediction, severity, blocked, now }) {
+    const p = prediction;
+    const usable = !!(p && !p.low_confidence && !p.stale_data);
+    if (usable && p.runs_out_before_reset && p.runs_out_at) {
+        return { label: 'Runs out', value: fmtAbs(p.runs_out_at, now), cls: blocked ? '' : 'warning',
+                 title: `Forecast: runs out ~${fmtRel(p.hours_early)} before its reset, at the current pace` };
+    }
+    if (!usable || p.predicted_at_reset === null || p.predicted_at_reset === undefined) {
+        return { label: 'At reset', value: '--', cls: '', title: '' };
+    }
+    const pct = Math.round(Math.min(p.predicted_at_reset, 100));
+    return { label: 'At reset', value: `~${pct}%`,
+             cls: blocked || severity === 'none' ? '' : severity,
+             title: `Forecast: ~${pct}% used at the reset, at the current pace` };
+}
+
 // Why an account is "best now". Only promise that every limit lasts to its reset
 // when every limit with a reading has a forecast saying so: a missing forecast
 // (too little data) or an early run-out must not read as reassurance.
@@ -188,7 +208,7 @@ function accountVerdictLine(a, now) {
     }
 }
 
-// Ideal-pace Target line: even use from 0% at period start to 100% at reset.
+// Even-pace line ("Even pace" in the legend): even use from 0% at period start to 100% at reset.
 // Each point carries periodStartAt frozen at insert time; the fallback period
 // length only covers rows that predate that column. Output stays 1:1 aligned
 // with the input. With `activeOnly` (session), a window without any usage gets
@@ -263,5 +283,5 @@ function hasPoints(data) {
 if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
-                       idealLine, capitalize, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
+                       idealLine, capitalize, forecastRow, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
 }

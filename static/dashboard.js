@@ -1,5 +1,5 @@
 // Dashboard page: account switcher, one card per limit, history charts.
-// Pure helpers (time formats, verdicts, Target line) live in dashboard-logic.js,
+// Pure helpers (time formats, verdicts, even-pace line) live in dashboard-logic.js,
 // loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
 // hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
 // xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS,
@@ -139,7 +139,7 @@ function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHou
         const hrs = hoursUntil(resetsAt);
         eta.textContent = hrs > 0 ? fmtRel(hrs) : 'reset due';
         // Pace tick: where the bar would be now at an even burn rate
-        // (mirrors the charts' amber Target line).
+        // (mirrors the charts' amber Even pace line).
         const reset = new Date(resetsAt).getTime();
         const start = periodStart ? new Date(periodStart).getTime() : reset - periodHours * 3600000;
         const frac = (Date.now() - start) / (reset - start);
@@ -411,6 +411,8 @@ function setStatusCard(prefix, q, p, blockedBy) {
         bar.style.width = '0%';
         for (const kv of ['trend', 'at-reset', 'reset']) $(`${prefix}-${kv}`).textContent = '--';
         $(prefix + '-at-reset').className = '';
+        $(prefix + '-at-reset').title = '';
+        $(prefix + '-at-reset-label').textContent = 'At reset';
         card.title = verdict.textContent;
         setStaleBadge(prefix, null);
         return;
@@ -434,11 +436,14 @@ function setStatusCard(prefix, q, p, blockedBy) {
     const forecast = p && !p.low_confidence && !p.stale_data;
     $(prefix + '-trend').textContent = forecast && p.trend_per_hour !== null
         ? `${p.trend_per_hour.toFixed(1)}%/h` : '--';
+    // "Runs out <time>" (amber) when the forecast runs out before the reset,
+    // else "At reset ~N%" in the limit's colour; muted on a blocked limit.
+    const row = forecastRow({ prediction: p, severity: v.cls, blocked });
+    $(prefix + '-at-reset-label').textContent = row.label;
     const atReset = $(prefix + '-at-reset');
-    atReset.textContent = forecast && p.predicted_at_reset !== null
-        ? `~${Math.round(p.predicted_at_reset)}%` : '--';
-    // A blocked limit's forecast is out of play: muted, no colour.
-    atReset.className = v.cls !== 'none' && !blocked ? 'at-reset-' + v.cls : '';
+    atReset.textContent = row.value;
+    atReset.title = row.title;
+    atReset.className = row.cls ? 'at-reset-' + row.cls : '';
     $(prefix + '-reset').textContent = q.resets_at ? fmtAbs(q.resets_at)
         : (prefix === 'session' ? 'not started' : '--');
     setStaleBadge(prefix, q);
@@ -638,7 +643,7 @@ function chartOptions() {
             legend: {
                 display: true,
                 position: 'top',
-                // Dataset order (Usage, Target); `order` would flip it otherwise.
+                // Dataset order (Usage, Even pace); `order` would flip it otherwise.
                 // A series that draws nothing in this range is not listed.
                 labels: { sort: (a, b) => a.datasetIndex - b.datasetIndex,
                           filter: (item, data) => hasPoints(data.datasets[item.datasetIndex].data) }
@@ -665,11 +670,11 @@ function chartDatasets(color, fill) {
     // spanGaps off: null points (breakGaps) break the line at missing data.
     const line = { pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 8, tension: 0.1, spanGaps: false };
     return [
-        // order: lower draws later (on top) — keep Target above Usage.
+        // order: lower draws later (on top) — keep Even pace above Usage.
         { ...line, label: 'Usage', borderColor: color, backgroundColor: fill, fill: true,
           data: [], segment: usageSegment, order: 2 },
-        // backgroundColor gives the tooltip and legend swatch the Target colour.
-        { ...line, label: 'Target', borderColor: COLORS.target, backgroundColor: COLORS.target,
+        // backgroundColor gives the tooltip and legend swatch the Even pace colour.
+        { ...line, label: 'Even pace', borderColor: COLORS.target, backgroundColor: COLORS.target,
           borderDash: [2, 2], fill: false, data: [], segment: targetSegment, order: 1 }
     ];
 }
@@ -732,7 +737,8 @@ function setChart(key, usage, target, markers, emptyText) {
         const last = usage[usage.length - 1];
         const n = markers.length;
         summary = `${title}, ${rangeLabel(currentTimeRange)}: latest ${last.y.toFixed(1)}% used at `
-            + `${fmtAbs(last.x)}; ${n} reset${n === 1 ? '' : 's'} in range.`;
+            + `${fmtAbs(last.x)}; ${n} reset${n === 1 ? '' : 's'} in range`
+            + (hasPoints(target) ? '; Even pace line shown.' : '.');
     }
     $('chart-' + key).setAttribute('aria-label', summary);
 }
@@ -783,7 +789,7 @@ async function updateCharts(hours = null) {
     setChart('weekly', weekly, idealLine(weekly, 168, false), extractResetMarkers(weekly), emptyText);
 
     // Session: ~5h windows pile up at 1m+, so collapse to a daily peak there.
-    // Shorter ranges draw the Target only for windows that saw any use.
+    // Shorter ranges draw the Even pace line only for windows that saw any use.
     const session = seriesOf(history, 'session');
     charts.session.data.datasets[0].label = currentTimeRange >= 720 ? 'Daily peak' : 'Usage';
     if (currentTimeRange >= 720) {

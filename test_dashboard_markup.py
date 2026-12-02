@@ -149,7 +149,7 @@ def test_limit_card_sentence_moves_to_tooltip_and_colour():
     with open(os.path.join(BASE, 'static/style.css'), encoding='utf-8') as f:
         css = f.read()
     assert 'card.title = v.text' in js                      # full sentence on hover
-    assert "'at-reset-' + v.cls" in js                      # At reset value takes the verdict colour
+    assert "'at-reset-' + row.cls" in js                    # forecast value takes the severity colour (round 2: forecastRow)
     # the sentence stays in the DOM for screen readers and empty states, but is
     # visually hidden on cards that have a reading
     assert '.status-card:not(.is-empty) .verdict{position:absolute' in css

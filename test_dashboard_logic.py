@@ -204,3 +204,32 @@ def test_has_points_ignores_gap_and_empty_values():
     assert js("L.hasPoints([{x: 1, y: null}, {x: 2, y: null}])") is False
     assert js("L.hasPoints([])") is False
     assert js("L.hasPoints([{x: 1, y: null}, {x: 2, y: 0}])") is True
+
+
+def _row(args):
+    return js(f"L.forecastRow({{now: NOW, {args}}})")
+
+
+RUNS_OUT = ("{runs_out_before_reset: true, forecast_severity: 'critical', hours_early: 50, "
+            "runs_out_at: '2026-12-03T14:00:00Z', predicted_at_reset: 163}")
+
+
+def test_forecast_row_says_when_it_runs_out():
+    r = _row(f"used: 50, severity: 'warning', prediction: {RUNS_OUT}")
+    assert r['label'] == 'Runs out' and r['value'] == 'Thu 3 Dec, 14:00' and r['cls'] == 'warning'
+    assert r['title'] == 'Forecast: runs out ~2d 2h before its reset, at the current pace'
+    blocked = _row(f"used: 50, severity: 'critical', blocked: true, prediction: {RUNS_OUT}")
+    assert blocked['label'] == 'Runs out' and blocked['cls'] == ''      # blocked: muted
+
+
+def test_forecast_row_keeps_at_reset_otherwise():
+    lasts = _row("used: 40, severity: 'ok', prediction: {runs_out_before_reset: false, "
+                 "forecast_severity: 'ok', predicted_at_reset: 85.4}")
+    assert lasts == {'label': 'At reset', 'value': '~85%', 'cls': 'ok',
+                     'title': 'Forecast: ~85% used at the reset, at the current pace'}
+    none = _row("used: 40, severity: 'none', prediction: {low_confidence: true}")
+    assert none == {'label': 'At reset', 'value': '--', 'cls': '', 'title': ''}
+    # Exhausted: usage cannot exceed 100% at the reset.
+    full = _row("used: 100, severity: 'critical', prediction: {runs_out_before_reset: false, "
+                "forecast_severity: 'critical', predicted_at_reset: 163}")
+    assert full['value'] == '~100%' and full['cls'] == 'critical'
