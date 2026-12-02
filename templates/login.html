@@ -38,11 +38,17 @@
         </div>
     </div>
     <script>
-        document.getElementById('login-form').addEventListener('submit', function () {
-            var b = this.querySelector('.btn-login');
+        var LOGIN_RETRY_MS = 10000;
+        var form = document.getElementById('login-form');
+        var b = form.querySelector('.btn-login');
+        form.addEventListener('submit', function () {
             // Disable after the submit event so the form still posts normally.
             setTimeout(function () { b.disabled = true; }, 0);
+            // A cancelled or stuck request never reloads the page: allow a retry.
+            setTimeout(function () { b.disabled = false; }, LOGIN_RETRY_MS);
         });
+        // Back/forward restores the page from cache with the button still disabled.
+        window.addEventListener('pageshow', function () { b.disabled = false; });
     </script>
 </body>
 </html>

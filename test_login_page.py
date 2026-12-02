@@ -84,3 +84,16 @@ def test_login_stylesheet_is_cache_busted_by_content_hash_not_version():
     html = c.get('/login').get_data(as_text=True)
     assert f"style.css?h={expected}" in html
     assert not re.search(r'v\d+\.\d+\.\d+', html)
+
+
+def test_submit_button_is_re_enabled_after_back_or_a_cancelled_submit():
+    """Greptile on PR #6: a disabled button survived a Back-navigation restore
+    (bfcache) and a cancelled slow submission. pageshow re-enables it, and a
+    timer re-enables it if the request never completes."""
+    import os
+    html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             'templates/login.html'), encoding='utf-8').read()
+    script = html[html.index('<script>'):html.index('</script>')]
+    assert "addEventListener('pageshow'" in script
+    assert 'b.disabled = false' in script
+    assert 'LOGIN_RETRY_MS' in script
