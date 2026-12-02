@@ -214,8 +214,54 @@ function idealLine(data, fallbackPeriodHours, activeOnly) {
     });
 }
 
+// ---- History charts: honest range and gaps ----
+
+// The x axis spans the whole selected range (now - range .. now), so a range
+// with little data shows how little, instead of stretching it edge to edge.
+function xRange(hours, now) {
+    const max = (now || new Date()).getTime();
+    return { min: max - hours * 3600000, max };
+}
+
+function xMs(p) { return p.x instanceof Date ? p.x.getTime() : new Date(p.x).getTime(); }
+
+// A gap is a step longer than 3x the normal sampling interval (the median
+// step, so downsampled long ranges get a proportionally longer one).
+function gapLimit(points) {
+    if (!Array.isArray(points) || points.length < 2) return null;
+    const steps = [];
+    for (let i = 1; i < points.length; i++) steps.push(xMs(points[i]) - xMs(points[i - 1]));
+    steps.sort((a, b) => a - b);
+    const mid = Math.floor(steps.length / 2);
+    const median = steps.length % 2 ? steps[mid] : (steps[mid - 1] + steps[mid]) / 2;
+    return median > 0 ? 3 * median : null;
+}
+
+// Daily peaks: any calendar day without data breaks the line (36h leaves
+// room for 23h/25h DST days).
+const DAILY_GAP_MS = 36 * 3600000;
+
+// Insert a null point inside every step longer than `maxGapMs`, so the line
+// (with spanGaps off) breaks there instead of drawing across missing data.
+function breakGaps(points, maxGapMs) {
+    if (!Array.isArray(points) || points.length < 2 || !maxGapMs) return points || [];
+    const out = [points[0]];
+    for (let i = 1; i < points.length; i++) {
+        const a = xMs(points[i - 1]);
+        const b = xMs(points[i]);
+        if (b - a > maxGapMs) out.push({ x: new Date((a + b) / 2), y: null });
+        out.push(points[i]);
+    }
+    return out;
+}
+
+// Whether a series draws anything (gap markers carry y = null).
+function hasPoints(data) {
+    return Array.isArray(data) && data.some(p => p && p.y !== null && p.y !== undefined);
+}
+
 if (typeof module === 'object' && module.exports) {
     module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        limitSeverity, blockingLimit, limitName, limitVerdict, accountVerdictLine,
-                       idealLine, capitalize };
+                       idealLine, capitalize, xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS };
 }

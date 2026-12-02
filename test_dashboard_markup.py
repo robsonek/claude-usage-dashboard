@@ -68,7 +68,7 @@ def test_charts_have_text_alternatives_and_empty_states(page, script):
     assert len(re.findall(r'<canvas[^>]*role="img"[^>]*aria-label="', page)) == 3
     assert len(re.findall(r'class="chart-empty"', page)) == 3
     assert 'No readings in this range' in script
-    assert 'No per-model limit on this account' in script
+    assert 'No current per-model limit' in script          # round 2 wording
     assert "setAttribute('aria-label'" in script
 
 

@@ -68,3 +68,22 @@ def test_blocked_forecast_value_is_muted(js):
 
 def test_active_card_rose_is_lighter(css):
     assert 'color:#fb7185' in _rule(css, '.acc-mini.active .acc-mini-meter .m-val.critical')
+
+
+# 2. Honest history
+def test_charts_span_the_selected_range_and_break_at_gaps(js):
+    assert 'spanGaps: false' in js
+    assert 'xRange(hours)' in js
+    assert 'chart.options.scales.x.min = min' in js and 'chart.options.scales.x.max = max' in js
+    assert 'breakGaps(series, gapLimit(series))' in js
+    assert 'breakGaps(dailyPeakEnvelope(session), DAILY_GAP_MS)' in js
+
+
+def test_empty_series_are_hidden_and_unlisted(js):
+    assert 'const isEmpty = !hasPoints(usage)' in js
+    assert 'filter: (item, data) => hasPoints(data.datasets[item.datasetIndex].data)' in js
+
+
+def test_model_card_says_no_current_limit(js):
+    assert "'No current per-model limit'" in js
+    assert 'No per-model limit on this account' not in js

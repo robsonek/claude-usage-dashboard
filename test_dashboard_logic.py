@@ -167,3 +167,40 @@ def test_limit_verdict_colour_follows_severity():
     b = _verdict(18, '2026-12-01T14:00:00Z', "{runs_out_before_reset: false, forecast_severity: 'ok', predicted_at_reset: 30}",
                  "{name: 'weekly', resetsAt: '2026-12-04T01:00:00Z'}")
     assert b['cls'] == 'critical'
+
+
+def test_x_range_is_pinned_to_the_selected_range():
+    r = js("L.xRange(24, NOW)")
+    assert r == {'min': 1796126400000 - 24 * 3600000, 'max': 1796126400000}   # now - 24h .. now
+    assert js("L.xRange(1440, NOW).max - L.xRange(1440, NOW).min") == 1440 * 3600000
+
+
+def _pts(minutes):
+    return ("[" + ",".join(f"{{x: new Date(NOW.getTime() + {m} * 60000), y: {i}}}"
+                           for i, m in enumerate(minutes)) + "]")
+
+
+def test_gap_limit_is_three_times_the_normal_interval():
+    assert js(f"L.gapLimit({_pts([0, 2, 4, 6, 8, 60])})") == 3 * 2 * 60000   # median step 2 min
+    assert js(f"L.gapLimit({_pts([0])})") is None
+
+
+def test_lines_break_at_gaps():
+    out = js(f"L.breakGaps({_pts([0, 2, 4, 40, 42])}, 6 * 60000).map(p => p.y)")
+    assert out == [0, 1, 2, None, 3, 4]          # one null between 4 and 40 min
+    assert js(f"L.breakGaps({_pts([0, 2, 4])}, 6 * 60000).length") == 3
+    assert js("L.breakGaps([], 1000)") == []
+    assert js(f"L.breakGaps({_pts([0, 2, 40])}, null).length") == 3   # no limit: unchanged
+
+
+def test_daily_peaks_break_across_days_without_data():
+    days = ("[{x: new Date('2026-11-01T00:00:00Z'), y: 40}, {x: new Date('2026-11-02T00:00:00Z'), y: 55},"
+            " {x: new Date('2026-11-18T00:00:00Z'), y: 20}, {x: new Date('2026-11-19T00:00:00Z'), y: 30}]")
+    out = js(f"L.breakGaps({days}, L.DAILY_GAP_MS).map(p => p.y)")
+    assert out == [40, 55, None, 20, 30]
+
+
+def test_has_points_ignores_gap_and_empty_values():
+    assert js("L.hasPoints([{x: 1, y: null}, {x: 2, y: null}])") is False
+    assert js("L.hasPoints([])") is False
+    assert js("L.hasPoints([{x: 1, y: null}, {x: 2, y: 0}])") is True

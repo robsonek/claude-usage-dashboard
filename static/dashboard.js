@@ -2,6 +2,7 @@
 // Pure helpers (time formats, verdicts, Target line) live in dashboard-logic.js,
 // loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
 // hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
+// xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS,
 // accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
@@ -404,7 +405,7 @@ function setStatusCard(prefix, q, p, blockedBy) {
         card.classList.add('is-empty');
         verdict.className = 'verdict none';
         verdict.textContent = prefix === 'model' && currentLimits
-            ? 'No per-model limit on this account' : 'No reading for this limit yet';
+            ? 'No current per-model limit' : 'No reading for this limit yet';
         $(prefix + '-used').textContent = '--';
         bar.className = 'progress-bar';
         bar.style.width = '0%';
@@ -638,7 +639,9 @@ function chartOptions() {
                 display: true,
                 position: 'top',
                 // Dataset order (Usage, Target); `order` would flip it otherwise.
-                labels: { sort: (a, b) => a.datasetIndex - b.datasetIndex }
+                // A series that draws nothing in this range is not listed.
+                labels: { sort: (a, b) => a.datasetIndex - b.datasetIndex,
+                          filter: (item, data) => hasPoints(data.datasets[item.datasetIndex].data) }
             },
             tooltip: {
                 backgroundColor: '#0f161d',
@@ -659,7 +662,8 @@ function chartOptions() {
 }
 
 function chartDatasets(color, fill) {
-    const line = { pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 8, tension: 0.1 };
+    // spanGaps off: null points (breakGaps) break the line at missing data.
+    const line = { pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 8, tension: 0.1, spanGaps: false };
     return [
         // order: lower draws later (on top) — keep Target above Usage.
         { ...line, label: 'Usage', borderColor: color, backgroundColor: fill, fill: true,
@@ -715,7 +719,7 @@ function setChart(key, usage, target, markers, emptyText) {
     chart.data.datasets[1].data = target;
     chart.$resetMarkerLines = markers;
     chart.update();
-    const isEmpty = usage.length === 0;
+    const isEmpty = !hasPoints(usage);
     $('panel-' + key).classList.toggle('is-empty', isEmpty);
     const empty = $(`chart-${key}-empty`);
     empty.hidden = !isEmpty;
@@ -733,10 +737,19 @@ function setChart(key, usage, target, markers, emptyText) {
     $('chart-' + key).setAttribute('aria-label', summary);
 }
 
-function applyTimeUnit(hours) {
+// Time unit, and the x axis pinned to the whole selected range (now - range .. now).
+function applyTimeRange(hours) {
+    const { min, max } = xRange(hours);
     for (const chart of Object.values(charts)) {
         Object.assign(chart.options.scales.x.time, { unit: hours >= 72 ? 'day' : 'hour' });
+        chart.options.scales.x.min = min;
+        chart.options.scales.x.max = max;
     }
+}
+
+// A series with its gaps broken (null points where readings are missing).
+function withGaps(series) {
+    return breakGaps(series, gapLimit(series));
 }
 
 function seriesOf(history, apiKey) {
@@ -752,7 +765,6 @@ function seriesOf(history, apiKey) {
 
 async function updateCharts(hours = null) {
     if (hours !== null) currentTimeRange = hours;
-    applyTimeUnit(currentTimeRange);
     let history;
     try {
         const { ok, body } = await getJson(`/api/history?hours=${currentTimeRange}&` + accountQuery());
@@ -763,10 +775,11 @@ async function updateCharts(hours = null) {
         setFailed('history', true, error);       // keep the last drawn data
         return;
     }
+    applyTimeRange(currentTimeRange);
     const noModel = currentLimits !== null && !(currentLimits || {}).model_specific;
     const emptyText = 'No readings in this range';
 
-    const weekly = seriesOf(history, 'weekly');
+    const weekly = withGaps(seriesOf(history, 'weekly'));
     setChart('weekly', weekly, idealLine(weekly, 168, false), extractResetMarkers(weekly), emptyText);
 
     // Session: ~5h windows pile up at 1m+, so collapse to a daily peak there.
@@ -774,14 +787,18 @@ async function updateCharts(hours = null) {
     const session = seriesOf(history, 'session');
     charts.session.data.datasets[0].label = currentTimeRange >= 720 ? 'Daily peak' : 'Usage';
     if (currentTimeRange >= 720) {
-        setChart('session', dailyPeakEnvelope(session), [], [], emptyText);
+        // Days without data break the peak line instead of a diagonal across them.
+        setChart('session', breakGaps(dailyPeakEnvelope(session), DAILY_GAP_MS), [], [], emptyText);
     } else {
-        setChart('session', session, idealLine(session, 5, true), extractResetMarkers(session), emptyText);
+        const gapped = withGaps(session);
+        setChart('session', gapped, idealLine(gapped, 5, true), extractResetMarkers(session), emptyText);
     }
 
-    const model = seriesOf(history, 'model_specific');
+    // Old per-model history may still be charted after the limit went away;
+    // the card says there is none now.
+    const model = withGaps(seriesOf(history, 'model_specific'));
     setChart('model', model, idealLine(model, 168, false), extractResetMarkers(model),
-             noModel && model.length === 0 ? 'No per-model limit on this account' : emptyText);
+             noModel && !hasPoints(model) ? 'No current per-model limit' : emptyText);
 }
 
 // ---- Refresh ----
