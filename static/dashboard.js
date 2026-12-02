@@ -203,6 +203,7 @@ function accountCard(a) {
     const head = el('h3', 'acc-mini-label');
     const btn = el('button', 'acc-mini-btn');
     btn.type = 'button';
+    btn.dataset.accountId = String(a.id);
     btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
     btn.setAttribute('aria-label', accountSentence(a, v));
     btn.addEventListener('click', () => switchAccount(a.id));
@@ -278,13 +279,30 @@ async function loadAccountBar() {
     }
 }
 
+// Re-rendering replaces every card button, which would drop keyboard focus
+// to <body>: when focus was on a card, put it back on the same account's card.
+function focusedAccountId() {
+    const el = document.activeElement;
+    if (!el || !el.closest || !el.closest('#account-bar, #account-bar-disabled')) return null;
+    return el.dataset && el.dataset.accountId ? el.dataset.accountId : null;
+}
+
+function restoreAccountFocus(id) {
+    if (!id) return;
+    const btn = Array.from(document.querySelectorAll('.acc-mini-btn'))
+        .find(b => b.dataset.accountId === id);
+    if (btn) btn.focus({ preventScroll: true });
+}
+
 function renderAccountBar() {
+    const focusId = focusedAccountId();
     const bar = $('account-bar');
     $('account-section').hidden = allAccounts.length <= 1;
     bar.hidden = activeAccounts.length === 0;
     bar.replaceChildren(...activeAccounts.map(accountCard));
     renderDisabledAccounts();
     renderSelectedHeader();
+    restoreAccountFocus(focusId);
 }
 
 // The limits section names whose numbers these are: "<Label> · <TYPE>".

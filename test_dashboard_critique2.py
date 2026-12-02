@@ -111,3 +111,22 @@ def test_target_is_called_even_pace(page, js):
     assert "label: 'Target'" not in js
     assert 'Target' not in page
     assert "'; Even pace line shown.'" in js               # chart text alternative
+
+
+# 5. Focus and touch
+def test_account_bar_rerender_restores_focus_by_account_id(js):
+    assert 'btn.dataset.accountId = String(a.id)' in js
+    body = js[js.index('function renderAccountBar()'):]
+    body = body[:body.index('\n}\n')]
+    # captured before the cards are replaced, restored after both bars render
+    assert body.index('const focusId = focusedAccountId()') < body.index('replaceChildren')
+    assert body.rstrip().endswith('restoreAccountFocus(focusId);')
+    assert "closest('#account-bar, #account-bar-disabled')" in js
+    assert 'focus({ preventScroll: true })' in js
+
+
+def test_card_hover_is_neutral_and_pointer_only(css):
+    assert not re.search(r'(^|[}\n])\.acc-mini:hover\{', css)   # no sticky hover on touch
+    m = re.search(r'@media\(hover:hover\)\{(.*?)\n\}', css, re.S)
+    assert m and '.acc-mini:not(.active):hover{' in m.group(1)
+    assert 'accent' not in m.group(1)                        # neutral, not the selected look
