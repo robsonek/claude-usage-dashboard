@@ -96,6 +96,11 @@ header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.01em}
 .verdict.ok{color:var(--ok)}
 .verdict.warning{color:var(--warn)}
 .verdict.critical{color:var(--crit)}
+/* With a reading, the sentence is screen-reader text and the card tooltip; empty states stay visible. */
+.status-card:not(.is-empty) .verdict{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.at-reset-ok{color:var(--ok)!important}
+.at-reset-warning{color:var(--warn)!important}
+.at-reset-critical{color:var(--crit)!important}
 /* Blocked by another limit: the own reading is out of play, not "green" */
 .status-card.is-blocked .status-value>span:first-child,.status-card.is-blocked .progress-container{opacity:.45}
 /* No reading / no per-model limit: the sentence is the whole card */
@@ -187,15 +192,15 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-best{margin-left:auto;flex:none;font-weight:500;font-size:.58rem;letter-spacing:.09em;text-transform:uppercase;color:var(--ok);background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.35);padding:2px 7px;border-radius:5px}
 .acc-best+.acc-mini-type{margin-left:0}
 /* Verdict line: Ready / Tight / Blocked / No reading, then its reason */
-.acc-verdict{font-size:.72rem;line-height:1.4;color:var(--mid);font-variant-numeric:tabular-nums}
-.acc-verdict .v-word{font-weight:600}
-.acc-verdict .v-word.ok{color:var(--ok)}
-.acc-verdict .v-word.warning{color:var(--warn)}
-.acc-verdict .v-word.critical{color:var(--crit)}
+/* Account verdict: a state dot next to the name; the sentence is in the card tooltip. */
+.acc-vdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--mid)}
+.acc-vdot.ok{background:var(--ok);box-shadow:0 0 7px var(--ok)}
+.acc-vdot.warning{background:var(--warn);box-shadow:0 0 7px var(--warn)}
+.acc-vdot.critical{background:var(--crit);box-shadow:0 0 7px var(--crit)}
 /* Blocked: meters visibly out of play (tracks dimmed, text stays readable) */
 .acc-mini.is-blocked .acc-mini-bar{opacity:.35}
 /* Disabled: desaturated, with its reading age on a visible line */
-.acc-mini.is-off .acc-verdict,.acc-mini.is-off .acc-mini-meter{filter:grayscale(1)}
+.acc-mini.is-off .acc-vdot,.acc-mini.is-off .acc-mini-meter{filter:grayscale(1)}
 .acc-lastread{font-size:.68rem;color:var(--mid)}
 /* Placeholder cards while /api/accounts loads, so the page does not jump */
 .acc-skeleton{min-height:150px;pointer-events:none;background:

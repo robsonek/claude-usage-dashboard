@@ -129,3 +129,29 @@ def test_label_token_meets_aa_on_every_surface():
     active = tuple(p * 0.9 + a * 0.1 for p, a in zip(panel, accent))   # accent-soft (.10) over panel
     for name, surface in (('panel', panel), ('bg', bg), ('active card', active)):
         assert _contrast(label, surface) >= 4.5, name
+
+
+# ---- verdict as colour + tooltip, not a text line (owner feedback 2026-12-02) ----
+
+def test_account_card_verdict_is_a_dot_with_tooltip_not_a_line():
+    with open(os.path.join(BASE, 'static/dashboard.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "el('p', 'acc-verdict')" not in js           # no long verdict line on the card
+    assert "'acc-vdot '" in js                           # a coloured verdict dot instead
+    assert 'btn.title = cardTooltip(a, v)' in js         # full sentence in the card tooltip
+    assert 'function cardTooltip(' in js
+    assert 'best now: most headroom' in js.lower()
+
+
+def test_limit_card_sentence_moves_to_tooltip_and_colour():
+    with open(os.path.join(BASE, 'static/dashboard.js'), encoding='utf-8') as f:
+        js = f.read()
+    with open(os.path.join(BASE, 'static/style.css'), encoding='utf-8') as f:
+        css = f.read()
+    assert 'card.title = v.text' in js                      # full sentence on hover
+    assert "'at-reset-' + v.cls" in js                      # At reset value takes the verdict colour
+    # the sentence stays in the DOM for screen readers and empty states, but is
+    # visually hidden on cards that have a reading
+    assert '.status-card:not(.is-empty) .verdict{position:absolute' in css
+    for cls in ('ok', 'warning', 'critical'):
+        assert f'.at-reset-{cls}{{color:var(--' in css

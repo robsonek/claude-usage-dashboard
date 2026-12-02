@@ -175,7 +175,14 @@ function accountSentence(a, v) {
     return parts.join(' ');
 }
 
-// One card per account, active or disabled: verdict line, meters, and the
+// Hover text for an account card: the verdict sentence, plus why it is "best now".
+function cardTooltip(a, v) {
+    let text = v.word + (v.detail ? ` · ${v.detail}` : '');
+    if (a.best_now) text += ' — best now: most headroom, and every limit lasts to its reset';
+    return text;
+}
+
+// One card per account, active or disabled: verdict dot, meters, and the
 // whole card selects the account (a stretched button inside the H3).
 function accountCard(a) {
     const selected = String(a.id) === String(currentAccount);
@@ -191,7 +198,12 @@ function accountCard(a) {
     btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
     btn.setAttribute('aria-label', accountSentence(a, v));
     btn.addEventListener('click', () => switchAccount(a.id));
-    btn.append(el('span', 'acc-mini-radio'), el('span', 'acc-mini-name', a.label));
+    // The verdict is a coloured dot next to the name; the full sentence lives in
+    // the card's tooltip (the stretched button covers the whole card).
+    btn.title = cardTooltip(a, v);
+    const vdot = el('span', 'acc-vdot ' + v.cls);
+    vdot.setAttribute('aria-hidden', 'true');
+    btn.append(el('span', 'acc-mini-radio'), el('span', 'acc-mini-name', a.label), vdot);
     head.append(btn);
     // Everything below repeats the button's label visually; hide it from
     // screen readers so the card is read once.
@@ -206,11 +218,6 @@ function accountCard(a) {
         head.append(type);
     }
 
-    const verdict = el('p', 'acc-verdict');
-    verdict.setAttribute('aria-hidden', 'true');
-    verdict.append(el('span', 'v-word ' + v.cls, v.word));
-    if (v.detail) verdict.append(` · ${v.detail}`);
-
     const meters = METERS.map(m => {
         const f = meterFields(a, m.key);
         const row = accountMeter(m.label || capitalize(a.model_name) || 'Model', f.remaining,
@@ -218,7 +225,7 @@ function accountCard(a) {
         row.setAttribute('aria-hidden', 'true');
         return row;
     });
-    card.append(head, verdict, ...meters);
+    card.append(head, ...meters);
 
     if (!a.is_active) {
         const age = fmtAgo(a.last_reading_at);
@@ -383,6 +390,8 @@ function setStatusCard(prefix, q, p, blockedBy) {
         bar.className = 'progress-bar';
         bar.style.width = '0%';
         for (const kv of ['trend', 'at-reset', 'reset']) $(`${prefix}-${kv}`).textContent = '--';
+        $(prefix + '-at-reset').className = '';
+        card.title = verdict.textContent;
         setStaleBadge(prefix, null);
         return;
     }
@@ -396,6 +405,9 @@ function setStatusCard(prefix, q, p, blockedBy) {
     if (blockedBy && v.text.startsWith('Blocked by')) card.classList.add('is-blocked');
     verdict.className = 'verdict ' + v.cls;
     verdict.textContent = v.text;
+    // The sentence is visually hidden on a card with a reading: the dot and the
+    // At reset value carry the colour, the full sentence is the card's tooltip.
+    card.title = v.text;
 
     $(prefix + '-used').textContent = used === null ? '--' : used.toFixed(1);
     bar.className = 'progress-bar' + (state ? ' ' + state : '');
@@ -404,8 +416,10 @@ function setStatusCard(prefix, q, p, blockedBy) {
     const forecast = p && !p.low_confidence && !p.stale_data;
     $(prefix + '-trend').textContent = forecast && p.trend_per_hour !== null
         ? `${p.trend_per_hour.toFixed(1)}%/h` : '--';
-    $(prefix + '-at-reset').textContent = forecast && p.predicted_at_reset !== null
+    const atReset = $(prefix + '-at-reset');
+    atReset.textContent = forecast && p.predicted_at_reset !== null
         ? `~${Math.round(p.predicted_at_reset)}%` : '--';
+    atReset.className = v.cls !== 'none' ? 'at-reset-' + v.cls : '';
     $(prefix + '-reset').textContent = q.resets_at ? fmtAbs(q.resets_at)
         : (prefix === 'session' ? 'not started' : '--');
     setStaleBadge(prefix, q);
