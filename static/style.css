@@ -6,7 +6,7 @@
   --border:#15202b;
   --text:#cfd3d6;
   --mid:#8499ab;
-  --label:#5b7083;
+  --label:#7a8fa5;   /* dim text: 5.46:1 on panel, 5.81:1 on bg, 4.55:1 on the active account card */
   --accent:#22d3ee;
   --accent-soft:rgba(34,211,238,.10);
   --accent-border:rgba(34,211,238,.35);

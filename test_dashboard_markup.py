@@ -105,3 +105,27 @@ def test_charts_are_readable(script):
     assert "unit: hours >= 72 ? 'day' : 'hour'" in script
     assert 'prefers-reduced-motion' in script
     assert '(max-width: 599px)' in script
+
+
+def _contrast(fg, bg):
+    def lum(rgb):
+        def ch(c):
+            c /= 255
+            return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+        r, g, b = (ch(c) for c in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_label_token_meets_aa_on_every_surface():
+    css = _read('static/style.css')
+
+    def token(name):
+        hexval = re.search(r'--' + name + r':#([0-9a-fA-F]{6})', css).group(1)
+        return tuple(int(hexval[i:i + 2], 16) for i in (0, 2, 4))
+
+    label, panel, bg, accent = token('label'), token('panel'), token('bg'), token('accent')
+    active = tuple(p * 0.9 + a * 0.1 for p, a in zip(panel, accent))   # accent-soft (.10) over panel
+    for name, surface in (('panel', panel), ('bg', bg), ('active card', active)):
+        assert _contrast(label, surface) >= 4.5, name
