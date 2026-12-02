@@ -810,7 +810,7 @@ def test_reset_limit_ui_confirms_after_picking_a_grant():
     html = _read('templates/accounts.html')
     handler = html.split('async function resetLimit(')[1].split('async function delAcc(')[0]
     pick = handler.index('await chooseDialog(')
-    confirm = handler.index('title: `Use ${resetName(g)}?`')
+    confirm = handler.index('title: `Use ${resetName(g)} on ${name}?`')
     post = handler.index('/reset_limit')
     assert pick < confirm < post
     assert 'Cannot be undone.' in handler

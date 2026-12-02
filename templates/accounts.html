@@ -36,7 +36,7 @@
             <span class="acc-dot {{ 'warn' if a.needs_reauth else ('on' if a.is_active else 'off') }}"></span>
             <div class="acc-id">
                 <span class="acc-name-line">
-                    <span class="acc-label">{{ a.label }}</span>
+                    <span class="acc-label" id="acc-name-{{ a.id }}">{{ a.label }}</span>
                     {% if a.get('grant_age_days') is not none %}
                     <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}"
                           title="Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.">grant {{ a.grant_age_days }}d</span>
@@ -174,7 +174,9 @@ function dismissToast(el) {
     setTimeout(done, 300);                    // fallback if transitionend never fires (reduced-motion / detached)
 }
 let _modalUid = 0;
-function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false}) {
+// defaultFocus 'cancel' starts a consequential confirm (Delete, Start 5h, Use
+// reset) on Cancel, so Enter or Space on a fresh dialog never commits it.
+function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false, defaultFocus = 'confirm'}) {
     // Re-entry guard: a second dialog (double-click / another row) would stack
     // backdrops and document keydown listeners. One at a time.
     if (document.querySelector('.modal-backdrop')) return Promise.resolve(false);
@@ -202,7 +204,8 @@ function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Ca
         if (main) main.inert = true;                 // hide background from AT + tab order
         document.body.appendChild(backdrop);
         requestAnimationFrame(() => backdrop.classList.add('show'));
-        confirmBtn.focus();
+        const startBtn = defaultFocus === 'cancel' ? cancelBtn : confirmBtn;
+        startBtn.focus();
         let done = false;
         function close(result) {
             if (done) return;                        // idempotent
@@ -222,7 +225,7 @@ function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Ca
             // natively on Enter/Space, so Enter-on-Cancel cancels (critical for Delete).
             else if (e.key === 'Tab') {
                 e.preventDefault();
-                if (!backdrop.contains(document.activeElement)) { confirmBtn.focus(); return; }
+                if (!backdrop.contains(document.activeElement)) { startBtn.focus(); return; }
                 (document.activeElement === confirmBtn ? cancelBtn : confirmBtn).focus();
             }
         }
@@ -375,6 +378,12 @@ function chooseDialog({title, body = '', options, cancelLabel = 'Cancel'}) {
         document.addEventListener('keydown', onKey);
     });
 }
+// The account's current name, read from its row (never inlined into the script),
+// so dialogs and toasts can say which account they act on.
+function accLabel(id) {
+    const el = document.getElementById(`acc-name-${id}`);
+    return el ? el.textContent.trim() : 'this account';
+}
 async function startOAuth(hint) {
     const r = await fetch('/accounts/add', {method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -434,10 +443,11 @@ async function op(id, name) {
     location.reload();
 }
 async function startSession(id) {
+    const name = accLabel(id);
     const ok = await confirmDialog({
-        title: 'Start a fresh 5h window?',
+        title: `Start a fresh 5h window for ${name}?`,
         body: 'Sends a tiny "Hi" to Haiku to anchor the start of this account\'s 5-hour usage window.',
-        confirmLabel: 'Start 5h', cancelLabel: 'Cancel'
+        confirmLabel: 'Start 5h', cancelLabel: 'Cancel', defaultFocus: 'cancel'
     });
     if (!ok) return;
     showToast('Starting 5h window…', 'load', {sticky: true});
@@ -500,6 +510,7 @@ function noteResetRateLimit(id, d) {
 // first so the confirm dialog shows real availability — and because resets are a
 // limited resource, an unavailable one is never claimed from a stale button.
 async function resetLimit(id) {
+    const name = accLabel(id);
     // Every status read is a real usage request for that account, and the usage
     // endpoint is rate-limited per account (a 429 there also blocks the
     // collector's polling). Opening and cancelling the picker repeatedly must
@@ -587,7 +598,7 @@ async function resetLimit(id) {
             poll();
         });
         const pending = confirmDialog({
-            title: `Use ${resetName(g)}?`,
+            title: `Use ${resetName(g)} on ${name}?`,
             // Three short lines (the dialog body keeps line breaks): what is
             // used now, a blank line, then what the click costs.
             body: [
@@ -595,7 +606,7 @@ async function resetLimit(id) {
                 used ? '' : null,
                 `${left > 1 ? `${left - 1} more left after this.` : 'This is your last one.'} Cannot be undone.`,
             ].filter(l => l !== null).join('\n'),
-            confirmLabel: 'Use reset', cancelLabel: 'Cancel'
+            confirmLabel: 'Use reset', cancelLabel: 'Cancel', defaultFocus: 'cancel'
         });
         // Line breaks for this one dialog only — the shared dialog code and its
         // stylesheet rule stay as they are.
@@ -630,9 +641,9 @@ async function resetLimit(id) {
             return;
         }
         const ok = await confirmDialog({
-            title: 'Use a limit reset?',
+            title: `Use a limit reset on ${name}?`,
             body: 'Resets this account\'s current usage limit now. Resets are limited — one will be consumed.',
-            confirmLabel: 'Use reset', cancelLabel: 'Cancel'
+            confirmLabel: 'Use reset', cancelLabel: 'Cancel', defaultFocus: 'cancel'
         });
         if (!ok) return;
     }
@@ -660,10 +671,11 @@ async function resetLimit(id) {
     }
 }
 async function delAcc(id) {
+    const name = accLabel(id);
     const ok = await confirmDialog({
-        title: 'Delete this account?',
+        title: `Delete ${name}?`,
         body: 'The account is removed but its snapshot history is kept.',
-        confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true
+        confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true, defaultFocus: 'cancel'
     });
     if (!ok) return;
     await fetch(`/accounts/${id}/delete`, {method:'POST'});
