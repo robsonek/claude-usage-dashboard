@@ -316,27 +316,63 @@ def calculate_prediction(history, limit_type='weekly'):
     if stale_data:
         low_confidence = True
 
-    # Predicted usage at reset time
+    # Predicted usage at reset time. Uncapped (floored at 0): "~107% at reset"
+    # says how far over the limit the pace goes; a cap at 100 hid that.
     predicted_usage = current_usage + a * max(time_to_reset, 0)
+    time_to_reset_hours = max(time_to_reset, 0) / 3600
 
-    # Time to 100% (if trend > 0)
-    if a > 0:
-        time_to_100 = (100 - current_usage) / a
-        hours_to_100 = time_to_100 / 3600
+    # Already at the limit: a fact from the latest reading, not a forecast, so
+    # it holds even without enough data for a trend. A passed reset means the
+    # reading belongs to the old period, so it no longer counts.
+    limit_reached = bool(current_usage >= 100) and not stale_data
+
+    # Time to 100% from the latest reading. 0.0 (not None) once the limit is
+    # reached: a falsy 0 used to vanish and render as "infinity".
+    if limit_reached:
+        hours_to_100 = 0.0
+    elif a > 0 and not low_confidence:
+        hours_to_100 = (100 - current_usage) / a / 3600
     else:
         hours_to_100 = None
 
-    # If low confidence, don't claim it will exceed
-    will_exceed = bool(predicted_usage > 100) and not low_confidence
+    # Runs out before the reset (the meaning /api/accounts' *_will_exceed keeps).
+    runs_out_before_reset = (not low_confidence and not limit_reached
+                             and bool(predicted_usage > 100) and hours_to_100 is not None)
+    will_exceed = runs_out_before_reset
+
+    # How early it runs out, graded against the period: more than 10% of the
+    # period early is critical, a near miss at the end is a warning.
+    period_hours = 5 if limit_type == 'session' else 168
+    if limit_reached:
+        hours_early = time_to_reset_hours
+    elif runs_out_before_reset:
+        hours_early = max(time_to_reset_hours - hours_to_100, 0.0)
+    else:
+        hours_early = None
+    runs_out_at = ((now + timedelta(hours=hours_to_100)).isoformat()
+                   if runs_out_before_reset else None)
+    if limit_reached:
+        forecast_severity = 'critical'
+    elif runs_out_before_reset:
+        forecast_severity = 'critical' if hours_early > 0.1 * period_hours else 'warning'
+    elif low_confidence:
+        forecast_severity = None
+    else:
+        forecast_severity = 'ok'
 
     return {
         'current_usage': float(round(current_usage, 2)),
-        'predicted_at_reset': float(round(max(0.0, min(predicted_usage, 100)), 2)) if not low_confidence else None,
+        'predicted_at_reset': float(round(max(0.0, predicted_usage), 2)) if not low_confidence else None,
         'will_exceed': will_exceed,
+        'runs_out_before_reset': runs_out_before_reset,
+        'limit_reached': limit_reached,
+        'hours_early': float(round(hours_early, 3)) if hours_early is not None else None,
+        'runs_out_at': runs_out_at,
+        'forecast_severity': forecast_severity,
         'trend_per_hour': float(round(trend_per_hour, 2)) if not low_confidence else None,
-        'hours_to_100': float(round(hours_to_100, 3)) if hours_to_100 and not low_confidence else None,
+        'hours_to_100': float(round(hours_to_100, 3)) if hours_to_100 is not None else None,
         'resets_at': resets_at,
-        'time_to_reset_hours': float(round(max(time_to_reset, 0) / 3600, 3)),
+        'time_to_reset_hours': float(round(time_to_reset_hours, 3)),
         'data_points': int(len(times)),
         'time_span_hours': float(round(time_span_hours, 2)),
         'low_confidence': low_confidence,
@@ -456,6 +492,70 @@ def accounts_page():
                            global_hold=global_hold)
 
 
+TIGHT_REMAINING_PCT = 20   # binding limit at or below this % left -> "Tight"
+
+
+def _parse_utc(ts):
+    """ISO / DB timestamp -> aware UTC datetime (None when unparseable)."""
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts).strip().replace(' ', 'T').replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _forecast_warning(predictions):
+    """The limit a ready account is forecast to exhaust before its reset.
+
+    predictions maps 'weekly' / 'session' / 'model' to calculate_prediction
+    results (or None). Returns (limit, hours_early) for the worst one, critical
+    before warning and then the larger lead, or (None, None) when every limit
+    lasts to its reset.
+    """
+    worst = None
+    for key in ('weekly', 'session', 'model'):
+        p = predictions.get(key) or {}
+        if not p.get('runs_out_before_reset'):
+            continue
+        rank = (p.get('forecast_severity') == 'critical', p.get('hours_early') or 0.0)
+        if worst is None or rank > worst[0]:
+            worst = (rank, key, p.get('hours_early'))
+    return (worst[1], worst[2]) if worst else (None, None)
+
+
+def _account_verdict(limits, now=None):
+    """Verdict for one account from its latest readings.
+
+    `limits` maps 'weekly' | 'session' | 'model' -> (remaining, resets_at).
+    The binding limit is the one with the least remaining. A reading whose
+    reset time has passed no longer describes the limit, so it is left out.
+    Returns (verdict, binding_limit, binding_remaining, binding_resets_at).
+    """
+    now = now or datetime.now(timezone.utc)
+    live = []
+    for key in ('weekly', 'session', 'model'):
+        remaining, resets_at = limits.get(key, (None, None))
+        if remaining is None:
+            continue
+        reset_dt = _parse_utc(resets_at)
+        if reset_dt is not None and reset_dt <= now:
+            continue
+        live.append((key, remaining, resets_at, reset_dt))
+    if not live:
+        return 'no_reading', None, None, None
+    blocked = [item for item in live if item[1] <= 0]
+    if blocked:
+        # Blocked until the LAST of the exhausted limits resets.
+        far = datetime.max.replace(tzinfo=timezone.utc)
+        key, remaining, resets_at, _ = max(blocked, key=lambda i: i[3] or far)
+        return 'blocked', key, remaining, resets_at
+    key, remaining, resets_at, _ = min(live, key=lambda i: i[1])  # first wins ties
+    verdict = 'tight' if remaining <= TIGHT_REMAINING_PCT else 'ready'
+    return verdict, key, remaining, resets_at
+
+
 @app.route('/api/accounts')
 @login_required
 def api_accounts():
@@ -467,6 +567,7 @@ def api_accounts():
         weekly_reset = session_reset = model_reset = None
         weekly_start = session_start = model_start = None
         weekly_exceed = session_exceed = model_exceed = False
+        weekly_fc = session_fc = model_fc = None
         # Read the latest snapshot for EVERY account, disabled ones included: the
         # dashboard shows a disabled account's last known readings (frozen at the
         # moment polling stopped), timestamped via last_reading_at.
@@ -493,9 +594,23 @@ def api_accounts():
             # Disabled accounts are skipped: no fresh data means no trend to forecast.
             history = db.get_history(account_id=acc['id'],
                                      hours=ACCOUNT_BAR_PREDICTION_HOURS)
-            weekly_exceed = bool((calculate_prediction(history, 'weekly') or {}).get('will_exceed'))
-            session_exceed = bool((calculate_prediction(history, 'session') or {}).get('will_exceed'))
-            model_exceed = bool((calculate_prediction(history, 'model_specific') or {}).get('will_exceed'))
+            wp = calculate_prediction(history, 'weekly') or {}
+            sp = calculate_prediction(history, 'session') or {}
+            mp = calculate_prediction(history, 'model_specific') or {}
+            weekly_exceed = bool(wp.get('will_exceed'))
+            session_exceed = bool(sp.get('will_exceed'))
+            model_exceed = bool(mp.get('will_exceed'))
+            # Graded like the dashboard's limit cards (critical = runs out early).
+            weekly_fc = wp.get('forecast_severity')
+            session_fc = sp.get('forecast_severity')
+            model_fc = mp.get('forecast_severity')
+        verdict, binding, binding_remaining, binding_reset = _account_verdict({
+            'weekly': (weekly, weekly_reset), 'session': (session_pct, session_reset),
+            'model': (model_pct, model_reset)})
+        early_limit = early_hours = None
+        if acc['is_active'] and verdict == 'ready':
+            early_limit, early_hours = _forecast_warning(
+                {'weekly': wp, 'session': sp, 'model': mp})
         out.append({**acc, 'weekly_remaining': weekly, 'session_remaining': session_pct,
                     'model_remaining': model_pct, 'model_name': model_name,
                     'weekly_resets_at': weekly_reset, 'session_resets_at': session_reset,
@@ -503,7 +618,26 @@ def api_accounts():
                     'weekly_period_start': weekly_start, 'session_period_start': session_start,
                     'model_period_start': model_start,
                     'weekly_will_exceed': weekly_exceed, 'session_will_exceed': session_exceed,
-                    'model_will_exceed': model_exceed, 'last_reading_at': last_reading})
+                    'model_will_exceed': model_exceed, 'last_reading_at': last_reading,
+                    'weekly_forecast': weekly_fc, 'session_forecast': session_fc,
+                    'model_forecast': model_fc,
+                    'verdict': verdict, 'binding_limit': binding,
+                    'binding_remaining': binding_remaining,
+                    'binding_resets_at': binding_reset,
+                    'early_limit': early_limit, 'early_hours': early_hours,
+                    'best_now': False})
+    # "Best now": the ready active account with the most headroom (first on ties),
+    # preferring accounts whose limits all last to reset over ones forecast to run
+    # out early.
+    best = None
+    for item in out:
+        if not (item['is_active'] and item['verdict'] == 'ready'):
+            continue
+        rank = (item['early_limit'] is None, item['binding_remaining'])
+        if best is None or rank > (best['early_limit'] is None, best['binding_remaining']):
+            best = item
+    if best is not None:
+        best['best_now'] = True
     return jsonify(out)
 
 

@@ -6,7 +6,7 @@
   --border:#15202b;
   --text:#cfd3d6;
   --mid:#8499ab;
-  --label:#5b7083;
+  --label:#7a8fa5;   /* dim text: 5.46:1 on panel, 5.81:1 on bg, 4.55:1 on the active account card */
   --accent:#22d3ee;
   --accent-soft:rgba(34,211,238,.10);
   --accent-border:rgba(34,211,238,.35);
@@ -56,6 +56,9 @@ header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.01em}
 .freshness.stale .fresh-dot{background:var(--warn);box-shadow:0 0 7px var(--warn)}
 .freshness.dead{color:var(--crit)}
 .freshness.dead .fresh-dot{background:var(--crit);box-shadow:0 0 7px var(--crit)}
+/* A load failed: the page shows its last data, marked as not updated */
+.freshness.error{color:var(--crit);border-color:rgba(244,63,94,.4)}
+.freshness.error .fresh-dot{background:var(--crit);box-shadow:0 0 7px var(--crit)}
 
 /* Version badge (card-like chip, mirrors the freshness pill) */
 .version-badge{display:inline-flex;align-items:center;vertical-align:middle;font-family:var(--mono);font-size:.72rem;color:var(--mid);border:1px solid var(--border);background:var(--panel);padding:5px 10px;border-radius:7px;letter-spacing:.03em}
@@ -67,48 +70,52 @@ header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.01em}
 .btn-logout:hover{background:rgba(244,63,94,.12)}
 
 /* Section labels */
-.section-label{font-family:var(--mono);font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--label);margin:0 0 12px 2px}
-.label-hint{opacity:.65;letter-spacing:.08em}
+.section-label{font-family:var(--mono);font-size:.68rem;font-weight:400;letter-spacing:.14em;text-transform:uppercase;color:var(--label);margin:0 0 12px 2px}
 
 /* Status cards */
 .current-status{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:26px}
 .status-card{background:var(--panel);border-radius:9px;padding:15px 16px;overflow:hidden}
-.status-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:9px}
-.status-name{font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--label);display:flex;align-items:center}
+.status-name{font-family:var(--mono);font-size:.62rem;font-weight:400;letter-spacing:.1em;text-transform:uppercase;color:var(--label);display:flex;align-items:center;margin-bottom:9px}
 .status-name .dot{width:7px;height:7px;border-radius:50%;background:var(--mid);margin-right:7px;flex:none}
 .status-card.ok .dot{background:var(--ok)}
 .status-card.warning .dot{background:var(--warn)}
 .status-card.critical .dot{background:var(--crit)}
-.status-trend{font-family:var(--mono);font-size:.62rem;color:var(--mid)}
-.status-value{font-family:var(--mono);font-weight:700;font-size:1.9rem;letter-spacing:-.02em;color:var(--text);display:flex;align-items:baseline;gap:7px;margin-bottom:11px}
+.status-value{font-family:var(--mono);font-weight:700;font-size:1.9rem;letter-spacing:-.02em;color:var(--text);display:flex;align-items:baseline;gap:7px;margin-bottom:11px;font-variant-numeric:tabular-nums}
 .status-value .u{font-size:.8rem;color:var(--label);font-weight:400}
 /* "Last known value" marker shown when a glitched read fell back to the previous reading */
 .stale-badge{margin-left:auto;align-self:center;font-family:var(--mono);font-size:.58rem;font-weight:600;letter-spacing:.06em;color:var(--warn);background:rgba(245,165,36,.12);border:1px solid rgba(245,165,36,.32);padding:2px 7px;border-radius:5px;white-space:nowrap;cursor:default}
 .status-card.is-stale{box-shadow:inset 0 0 0 1px rgba(245,165,36,.32)}
 .status-card.is-stale .status-value>span:first-child{opacity:.7}
-.progress-container{height:6px;background:var(--panel-2);border-radius:3px;overflow:hidden;margin-bottom:9px}
+.progress-container{height:6px;background:var(--panel-2);border-radius:3px;overflow:hidden;margin-bottom:13px}
 .progress-bar{height:100%;border-radius:3px;transition:width .5s ease;background:var(--mid)}
 .progress-bar.ok{background:var(--ok)}
 .progress-bar.warning{background:var(--warn)}
 .progress-bar.critical{background:var(--crit)}
-.status-details{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.66rem;color:var(--label)}
-.remaining{color:var(--mid)}
-.reset-time{color:var(--label)}
-
-/* Prediction */
-.prediction-panel{margin-bottom:26px}
-.predictions{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.prediction-card{background:var(--panel);border-radius:9px;padding:15px 16px}
-.prediction-card h4{font-family:var(--mono);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--label);margin-bottom:11px}
-.pred-badge{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:.7rem;font-weight:600;padding:4px 10px;border-radius:6px;margin-bottom:13px}
-.pred-badge.ok{color:var(--ok);background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.25)}
-.pred-badge.warning{color:var(--crit);background:rgba(244,63,94,.12);border:1px solid rgba(244,63,94,.25)}
-.pred-badge.pending{color:var(--mid);background:rgba(132,153,171,.1);border:1px solid var(--border)}
-.pred-kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-family:var(--mono);font-size:.78rem}
+/* The limit's one-sentence forecast, in the card's state colour */
+.verdict{font-family:var(--mono);font-size:.78rem;font-weight:600;line-height:1.45;color:var(--mid);margin-bottom:10px;min-height:1.45em}
+.verdict.ok{color:var(--ok)}
+.verdict.warning{color:var(--warn)}
+.verdict.critical{color:var(--crit)}
+/* With a reading, the sentence is screen-reader text and the card tooltip; empty states stay visible. */
+.status-card:not(.is-empty) .verdict{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.at-reset-ok{color:var(--ok)!important}
+.at-reset-warning{color:var(--warn)!important}
+.at-reset-critical{color:var(--crit)!important}
+/* Blocked by another limit: the own reading is out of play, not "green" */
+.status-card.is-blocked .status-value>span:first-child,.status-card.is-blocked .progress-container{opacity:.45}
+/* No reading / no per-model limit: the sentence is the whole card */
+.status-card.is-empty .status-value,.status-card.is-empty .progress-container,.status-card.is-empty .pred-kv{display:none}
+.status-card.is-empty .verdict{font-weight:400;margin-bottom:0}
+.pred-kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-family:var(--mono);font-size:.74rem;font-variant-numeric:tabular-nums}
 .pred-kv dt{color:var(--label)}
 .pred-kv dd{color:var(--text);text-align:right;font-weight:600}
-.pred-kv dd.warn{color:var(--crit)}
-.no-data{color:var(--label);font-style:italic;font-family:var(--mono);font-size:.78rem}
+/* Selected account above the limit cards: whose numbers these are */
+.section-account{font-size:.86rem;font-weight:600;letter-spacing:.02em;text-transform:none;color:var(--text)}
+.selected-type{color:var(--mid);font-weight:400;font-size:.72rem;letter-spacing:.08em}
+/* Inline load failure, where the data would be */
+.load-error{font-family:var(--mono);font-size:.74rem;line-height:1.45;color:var(--crit);background:rgba(244,63,94,.08);border:1px solid rgba(244,63,94,.3);border-radius:7px;padding:8px 12px;margin:0 0 12px}
+.load-error[hidden]{display:none}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 /* Chart controls */
 .chart-controls{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:26px;padding:10px 14px;background:var(--panel);border-radius:9px}
@@ -120,8 +127,13 @@ header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.01em}
 /* Charts */
 .charts{display:grid;grid-template-columns:1fr;gap:14px;margin-bottom:26px}
 .chart-container{background:var(--panel);border-radius:9px;padding:16px 16px 10px;overflow:hidden}
-.chart-container h2{font-family:var(--mono);font-size:.78rem;font-weight:500;color:var(--mid);letter-spacing:.03em;margin-bottom:12px}
+.chart-title{font-family:var(--mono);font-size:.78rem;font-weight:500;color:var(--mid);letter-spacing:.03em;margin-bottom:12px}
+.chart-box{position:relative}
 .chart-container canvas{height:280px!important;max-width:100%}
+/* Empty series: say so in the panel instead of drawing an axis with no data */
+.chart-container.is-empty canvas{visibility:hidden}
+.chart-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 16px;font-family:var(--mono);font-size:.78rem;color:var(--mid)}
+.chart-empty[hidden]{display:none}
 
 /* Footer */
 footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--label);font-size:.7rem}
@@ -149,7 +161,6 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
   header{flex-direction:column;gap:12px;text-align:center}
   .header-actions{flex-wrap:wrap;justify-content:center}
   .current-status{grid-template-columns:1fr}
-  .predictions{grid-template-columns:1fr}
   .chart-container canvas{height:220px!important}
 }
 @media(max-width:480px){
@@ -167,10 +178,38 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .account-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
 /* display:flex would defeat the hidden attribute (JS hides the bar when <=1 account) */
 .account-bar[hidden]{display:none}
-.acc-mini{font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;flex:1 1 250px;min-width:0;transition:all .15s}
+.acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;flex:1 1 250px;min-width:0;transition:all .15s}
 .acc-mini:hover{border-color:var(--accent-border);color:var(--accent);transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.35)}
 .acc-mini.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
 .acc-mini-label{font-weight:600;font-size:.86rem;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
+/* The whole card selects the account: a stretched button inside the H3 */
+.acc-mini-btn{display:flex;align-items:center;gap:8px;min-width:0;background:none;border:0;padding:0;margin:0;font:inherit;letter-spacing:inherit;color:inherit;text-align:left;cursor:pointer}
+.acc-mini-btn::after{content:"";position:absolute;inset:0;border-radius:10px;z-index:1}
+.acc-mini-btn:focus-visible{outline:none}
+.acc-mini-btn:focus-visible::after{outline:2px solid var(--accent);outline-offset:2px}
+.acc-mini-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Best candidate right now: emerald (ok), not cyan (cyan = active/actionable) */
+.acc-best{margin-left:auto;flex:none;font-weight:500;font-size:.58rem;letter-spacing:.09em;text-transform:uppercase;color:var(--ok);background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.35);padding:2px 7px;border-radius:5px}
+.acc-best+.acc-mini-type{margin-left:0}
+/* Verdict line: Ready / Tight / Blocked / No reading, then its reason */
+/* Account verdict: a state dot next to the name; the sentence is in the card tooltip. */
+.acc-vdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--mid)}
+.acc-vdot.ok{background:var(--ok);box-shadow:0 0 7px var(--ok)}
+.acc-vdot.warning{background:var(--warn);box-shadow:0 0 7px var(--warn)}
+.acc-vdot.critical{background:var(--crit);box-shadow:0 0 7px var(--crit)}
+/* Blocked: meters visibly out of play (tracks dimmed, text stays readable) */
+.acc-mini.is-blocked .acc-mini-bar{opacity:.35}
+/* Disabled: desaturated, with its reading age on a visible line */
+.acc-mini.is-off .acc-vdot,.acc-mini.is-off .acc-mini-meter{filter:grayscale(1)}
+.acc-lastread{font-size:.68rem;color:var(--mid)}
+/* Placeholder cards while /api/accounts loads, so the page does not jump */
+.acc-skeleton{min-height:150px;pointer-events:none;background:
+  linear-gradient(var(--panel-2),var(--panel-2)) 16px 17px/40% 10px no-repeat,
+  linear-gradient(var(--panel-2),var(--panel-2)) 16px 43px/55% 8px no-repeat,
+  linear-gradient(var(--panel-2),var(--panel-2)) 16px 72px/calc(100% - 32px) 6px no-repeat,
+  linear-gradient(var(--panel-2),var(--panel-2)) 16px 97px/calc(100% - 32px) 6px no-repeat,
+  linear-gradient(var(--panel-2),var(--panel-2)) 16px 122px/calc(100% - 32px) 6px no-repeat,
+  var(--panel)}
 /* Plan chip (max/pro/team) — compact cousin of the accounts page .acc-type */
 .acc-mini-type{margin-left:auto;flex:none;font-weight:500;font-size:.58rem;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-border);padding:2px 7px;border-radius:5px}
 /* Radio dot = "this is a selectable option": empty ring, filled when active */
@@ -178,7 +217,7 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-mini:hover .acc-mini-radio{border-color:var(--accent)}
 .acc-mini.active .acc-mini-radio{border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 2.5px var(--panel)}
 /* Per-metric meter rows (label · bar · %) — colors mirror the STATUS cards. */
-.acc-mini-meter{display:flex;align-items:center;gap:9px;font-size:.7rem}
+.acc-mini-meter{display:flex;align-items:center;gap:9px;font-size:.7rem;font-variant-numeric:tabular-nums}
 .acc-mini-meter .m-lbl{color:var(--label);flex:none;width:52px}
 .acc-mini-bar{flex:1;height:6px;background:var(--panel-2);border-radius:3px;position:relative}
 /* Target tick — two layers: the element is a panel-colored notch confined to the
@@ -194,10 +233,14 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-mini-meter .m-val.ok{color:var(--ok)}
 .acc-mini-meter .m-val.warning{color:var(--warn)}
 .acc-mini-meter .m-val.critical{color:var(--crit)}
+/* Missing reading: empty hatched track and the words, never a full bar */
+.acc-mini-meter.no-reading .acc-mini-bar{background:repeating-linear-gradient(135deg,var(--panel-2) 0 3px,var(--border) 3px 6px)}
+.acc-mini-meter .m-val.m-none{width:103px;color:var(--label)}
 /* Disabled accounts: the same selectable cards as the active ones (showing the
    last readings taken before polling stopped), collapsed behind a toggle and
    grouped in a dashed panel of their own. */
-.section-label-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.section-label-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px 2px}
+.section-label-row .section-label{margin:0}
 .acc-toggle{font-family:var(--mono);font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--label);background:none;border:1px solid var(--border);border-radius:6px;padding:3px 9px;cursor:pointer;transition:all .15s}
 .acc-toggle:hover{border-color:var(--accent-border);color:var(--accent)}
 .acc-toggle[hidden]{display:none}
@@ -331,3 +374,19 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 /* Grant-age chip on the same line as the account name. */
 .acc-name-line{display:flex;align-items:center;gap:8px;min-width:0}
 .acc-name-line .acc-age{padding:1px 7px}
+
+/* Dashboard only: phone touch targets, focus rings, selection, reduced motion */
+.dashboard-page :is(.time-btn,.acc-toggle,.btn-refresh,.btn-logout):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dashboard-page ::selection{background:rgba(34,211,238,.28);color:#fff}
+.dashboard-page .freshness{font-variant-numeric:tabular-nums}
+@media(max-width:599.98px){
+  .dashboard-page .btn-refresh,.dashboard-page .btn-logout{min-height:44px;display:inline-flex;align-items:center}
+  /* Time ranges as a 4x2 grid of full-height targets */
+  .dashboard-page .chart-controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px}
+  .dashboard-page .time-btn{min-height:44px;padding:0;font-size:.74rem}
+  .dashboard-page .acc-toggle{min-height:44px;padding:0 14px}
+}
+@media(prefers-reduced-motion:reduce){
+  .dashboard-page .progress-bar,.dashboard-page .acc-mini-fill,.dashboard-page .acc-mini{transition:none}
+  .dashboard-page .acc-mini:hover{transform:none}
+}

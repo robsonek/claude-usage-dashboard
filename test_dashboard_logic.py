@@ -1,0 +1,125 @@
+"""Pure dashboard logic (static/dashboard-logic.js), run under node.
+
+Covers the one date/time format, the per-limit verdict sentence and colour,
+the per-account verdict line and the session Target line that skips idle
+windows. Skipped when node is not installed (the logic file is plain JS with a
+CommonJS export guard, so the browser loads the same file unchanged).
+"""
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+LOGIC = os.path.join(BASE, 'static', 'dashboard-logic.js')
+NODE = shutil.which('node')
+pytestmark = pytest.mark.skipif(NODE is None, reason='node is not installed')
+
+NOW = "new Date('2026-12-01T12:00:00Z')"   # a Tuesday; TZ=UTC below
+
+
+def js(expr):
+    script = (f"const L = require({json.dumps(LOGIC)}); const NOW = {NOW};"
+              f"process.stdout.write(JSON.stringify({expr}));")
+    r = subprocess.run([NODE, '-e', script], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, 'TZ': 'UTC'})
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_absolute_time_omits_date_today():
+    assert js("L.fmtAbs('2026-12-01T17:30:00Z', NOW)") == '17:30'
+    assert js("L.fmtAbs('2026-12-03T01:05:00Z', NOW)") == 'Thu 3 Dec, 01:05'
+    assert js("L.fmtAbs('2026-12-01 09:15:00', NOW)") == '09:15'   # DB style, UTC
+    assert js("L.fmtAbs(null, NOW)") == '--'
+
+
+def test_relative_time():
+    assert js("[L.fmtRel(132), L.fmtRel(120), L.fmtRel(3.5), L.fmtRel(0.75), L.fmtRel(0.001)]") \
+        == ['5d 12h', '5d', '3h 30m', '45m', '<1m']
+    assert js("L.fmtRelSpoken(132)") == '5 days 12 hours'
+    assert js("L.fmtRelSpoken(1.0167)") == '1 hour 1 minute'
+
+
+def _verdict(used, resets, pred='null', blocked='null'):
+    return js(f"L.limitVerdict({{used: {used}, resetsAt: {json.dumps(resets)}, "
+              f"prediction: {pred}, blockedBy: {blocked}, now: NOW}})")
+
+
+def test_limit_reached_verdict():
+    v = _verdict(100, '2026-12-02T13:30:00Z')
+    assert v['cls'] == 'critical'
+    assert v['text'] == 'Limit reached · resets in 1d 1h'
+
+
+def test_runs_out_verdicts_are_graded():
+    early = _verdict(50, '2026-12-05T16:00:00Z',
+                     "{runs_out_before_reset: true, forecast_severity: 'critical', "
+                     "hours_early: 50, runs_out_at: '2026-12-03T14:00:00Z', predicted_at_reset: 150}")
+    assert early['cls'] == 'critical'
+    assert early['text'] == 'Runs out ~2d 2h before reset (Thu 3 Dec, 14:00)'
+    late = _verdict(90, '2026-12-02T00:00:00Z',
+                    "{runs_out_before_reset: true, forecast_severity: 'warning', "
+                    "hours_early: 2, runs_out_at: '2026-12-01T22:00:00Z', predicted_at_reset: 102}")
+    assert late['cls'] == 'warning'
+    assert late['text'] == 'Runs out ~2h before reset (22:00)'
+
+
+def test_lasts_and_not_enough_data():
+    lasts = _verdict(10, '2026-12-03T14:00:00Z',
+                     "{runs_out_before_reset: false, forecast_severity: 'ok', predicted_at_reset: 85.4}")
+    assert lasts == {'cls': 'ok', 'text': 'Lasts to reset · ~15% to spare'}
+    low = _verdict(10, '2026-12-03T14:00:00Z', "{low_confidence: true}")
+    assert low == {'cls': 'none', 'text': 'Not enough data for a forecast yet'}
+
+
+def test_blocked_by_other_limit_overrides_green_session():
+    v = _verdict(0, None, "{runs_out_before_reset: false, forecast_severity: 'ok', predicted_at_reset: 0}",
+                 "{name: 'weekly', resetsAt: '2026-12-04T01:00:00Z'}")
+    assert v == {'cls': 'critical', 'text': 'Blocked by weekly · resets Fri 4 Dec, 01:00'}
+
+
+def test_reset_due_wording():
+    v = _verdict(100, '2026-12-01T11:00:00Z')
+    assert v == {'cls': 'none', 'text': 'Reset due — waiting for the next reading'}
+
+
+def test_account_verdict_lines():
+    base = "model_name: 'fable', binding_resets_at: '2026-12-04T01:00:00Z'"
+    assert js(f"L.accountVerdictLine({{verdict: 'blocked', binding_limit: 'weekly', binding_remaining: 0, {base}}}, NOW)") \
+        == {'cls': 'critical', 'word': 'Blocked', 'detail': 'weekly resets Fri 4 Dec, 01:00'}
+    assert js(f"L.accountVerdictLine({{verdict: 'tight', binding_limit: 'model', binding_remaining: 12, {base}}}, NOW)") \
+        == {'cls': 'warning', 'word': 'Tight', 'detail': 'Fable 88% used'}
+    assert js(f"L.accountVerdictLine({{verdict: 'ready', binding_limit: 'session', binding_remaining: 68.4, {base}}}, NOW)") \
+        == {'cls': 'ok', 'word': 'Ready', 'detail': '68% left'}
+    assert js("L.accountVerdictLine({verdict: 'no_reading'}, NOW)") \
+        == {'cls': 'none', 'word': 'No reading', 'detail': ''}
+    assert js(f"L.accountVerdictLine({{verdict: 'ready', binding_limit: 'session', binding_remaining: 49, early_limit: 'session', early_hours: 1.8, {base}}}, NOW)") \
+        == {'cls': 'warning', 'word': 'Ready', 'detail': 'session runs out ~1h 48m early'}
+
+
+def test_session_target_skips_idle_windows():
+    data = ("[{x: new Date('2026-12-01T01:00:00Z'), y: 0, resetAt: '2026-12-01T05:00:00Z', periodStartAt: '2026-12-01T00:00:00Z'},"
+            " {x: new Date('2026-12-01T02:00:00Z'), y: 0, resetAt: '2026-12-01T05:00:00Z', periodStartAt: '2026-12-01T00:00:00Z'},"
+            " {x: new Date('2026-12-01T07:00:00Z'), y: 0, resetAt: '2026-12-01T11:00:00Z', periodStartAt: '2026-12-01T06:00:00Z'},"
+            " {x: new Date('2026-12-01T08:00:00Z'), y: 12, resetAt: '2026-12-01T11:00:00Z', periodStartAt: '2026-12-01T06:00:00Z'}]")
+    ys = js(f"L.idealLine({data}, 5, true).map(p => p.y)")
+    assert ys[:2] == [None, None]              # idle window: no ramp
+    assert ys[2] == 20 and ys[3] == 40         # active window keeps its ramp
+    assert js(f"L.idealLine({data}, 5, false).map(p => p.y)")[0] == 20   # weekly etc. unchanged
+
+
+def test_best_now_note_only_promises_what_forecasts_support():
+    """Greptile on PR #3: never claim every limit lasts unless every limit with a
+    reading has a forecast that says so."""
+    lasts = ("{weekly_remaining: 80, weekly_forecast: 'ok', session_remaining: 70, session_forecast: 'ok', "
+             "model_remaining: null, model_forecast: null}")
+    assert js(f"L.bestNowNote({lasts})") == 'best now: most headroom, and every limit lasts to its reset'
+    unknown = ("{weekly_remaining: 80, weekly_forecast: null, session_remaining: 70, session_forecast: 'ok', "
+               "model_remaining: null, model_forecast: null}")
+    assert js(f"L.bestNowNote({unknown})") == 'best now: most headroom'
+    early = ("{weekly_remaining: 80, weekly_forecast: 'critical', session_remaining: 70, session_forecast: 'ok', "
+             "early_limit: 'weekly', early_hours: 18}")
+    assert js(f"L.bestNowNote({early})") == 'best now: most headroom'

@@ -1,0 +1,205 @@
+// Dashboard logic without DOM or Chart.js: time formats, verdict sentences and
+// the Target line. Loaded as a plain script by the dashboard (functions become
+// globals) and required by the tests under node (CommonJS guard at the end).
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SEVERITY = { ok: 0, warning: 1, critical: 2 };
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function capitalize(s) {
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+// Stored timestamps are UTC: ISO with an offset, or DB style with a space
+// separator and (legacy rows) no offset at all.
+function parseTs(ts) {
+    if (ts === null || ts === undefined || ts === '') return null;
+    if (ts instanceof Date) return isFinite(ts.getTime()) ? ts : null;
+    if (typeof ts === 'number') return new Date(ts);
+    let s = String(ts).trim().replace(' ', 'T');
+    if (!/(Z|[+-]\d{2}:?\d{2})$/.test(s)) s += 'Z';
+    const d = new Date(s);
+    return isFinite(d.getTime()) ? d : null;
+}
+
+// One absolute format for the whole page, local time: "17:30" today,
+// "Tue 2 Dec, 17:30" on any other day.
+function fmtAbs(ts, now) {
+    const d = parseTs(ts);
+    if (!d) return '--';
+    now = now || new Date();
+    const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    if (d.toDateString() === now.toDateString()) return time;
+    return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${time}`;
+}
+
+// Day label for long chart ranges: "Tue 2 Dec".
+function fmtDay(ts) {
+    const d = parseTs(ts);
+    return d ? `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}` : '';
+}
+
+function splitHours(hours) {
+    const mins = Math.max(0, Math.round(hours * 60));
+    return { d: Math.floor(mins / 1440), h: Math.floor((mins % 1440) / 60), m: mins % 60, mins };
+}
+
+// One relative format: "5d 12h", "3h 30m", "45m", "<1m".
+function fmtRel(hours) {
+    if (hours === null || hours === undefined || !isFinite(hours)) return '--';
+    const { d, h, m, mins } = splitHours(hours);
+    if (mins < 1) return '<1m';
+    if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    return `${m}m`;
+}
+
+// The same duration for screen readers: "5 days 12 hours".
+function fmtRelSpoken(hours) {
+    if (hours === null || hours === undefined || !isFinite(hours)) return 'unknown';
+    const { d, h, m, mins } = splitHours(hours);
+    if (mins < 1) return 'less than a minute';
+    const unit = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    if (d > 0) return h > 0 ? `${unit(d, 'day')} ${unit(h, 'hour')}` : unit(d, 'day');
+    if (h > 0) return m > 0 ? `${unit(h, 'hour')} ${unit(m, 'minute')}` : unit(h, 'hour');
+    return unit(m, 'minute');
+}
+
+function hoursUntil(ts, now) {
+    const d = parseTs(ts);
+    if (!d) return null;
+    return (d.getTime() - (now || new Date()).getTime()) / 3600000;
+}
+
+// "8m ago", "3h ago", "12d ago".
+function fmtAgo(ts, now) {
+    const h = hoursUntil(ts, now);
+    if (h === null) return null;
+    const mins = Math.max(0, Math.round(-h * 60));
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    return hrs < 48 ? `${hrs}h ago` : `${Math.floor(hrs / 24)}d ago`;
+}
+
+function levelClass(used) {
+    if (used >= 90) return 'critical';
+    if (used >= 70) return 'warning';
+    return 'ok';
+}
+
+// Account-card meters: usage level, escalated to the limit's graded forecast
+// (critical = runs out early, warning = runs out late), as on the limit cards.
+function meterClass(used, forecast) {
+    const cls = levelClass(used);
+    return forecast && SEVERITY[forecast] > SEVERITY[cls] ? forecast : cls;
+}
+
+function limitName(key, modelName) {
+    if (key === 'model') return capitalize(modelName) || 'model';
+    return key;
+}
+
+// The one sentence a limit card leads with, and its state colour
+// ('critical' | 'warning' | 'ok' | 'none'). `used` is the status reading;
+// `blockedBy` = {name, resetsAt} when another limit is exhausted.
+function limitVerdict({ used, resetsAt, prediction, blockedBy, now }) {
+    now = now || new Date();
+    const p = prediction;
+    if (used === null || used === undefined) {
+        return { cls: 'none', text: 'No reading for this limit yet' };
+    }
+    const toReset = hoursUntil(resetsAt, now);
+    const resetPassed = toReset !== null && toReset <= 0;
+    if (used >= 100 && !resetPassed) {
+        return { cls: 'critical',
+                 text: toReset === null ? 'Limit reached' : `Limit reached · resets in ${fmtRel(toReset)}` };
+    }
+    if (blockedBy) {
+        return { cls: 'critical', text: `Blocked by ${blockedBy.name} · resets ${fmtAbs(blockedBy.resetsAt, now)}` };
+    }
+    if (resetPassed) {
+        return { cls: 'none', text: 'Reset due — waiting for the next reading' };
+    }
+    if (used <= 0 && toReset === null) {
+        return { cls: 'none', text: 'No active window — starts on first use' };
+    }
+    if (!p || p.low_confidence || p.stale_data || !p.forecast_severity) {
+        return { cls: 'none', text: 'Not enough data for a forecast yet' };
+    }
+    if (p.runs_out_before_reset) {
+        return { cls: p.forecast_severity,
+                 text: `Runs out ~${fmtRel(p.hours_early)} before reset (${fmtAbs(p.runs_out_at, now)})` };
+    }
+    const spare = Math.max(0, Math.round(100 - p.predicted_at_reset));
+    return { cls: 'ok', text: `Lasts to reset · ~${spare}% to spare` };
+}
+
+// Why an account is "best now". Only promise that every limit lasts to its reset
+// when every limit with a reading has a forecast saying so: a missing forecast
+// (too little data) or an early run-out must not read as reassurance.
+function bestNowNote(a) {
+    const keys = ['weekly', 'session', 'model'].filter(k => a[`${k}_remaining`] !== null
+                                                       && a[`${k}_remaining`] !== undefined);
+    const lasts = !a.early_limit && keys.length > 0
+        && keys.every(k => a[`${k}_forecast`] === 'ok');
+    return lasts ? 'best now: most headroom, and every limit lasts to its reset'
+                 : 'best now: most headroom';
+}
+
+// First line of an account card, from /api/accounts' verdict fields.
+function accountVerdictLine(a, now) {
+    const name = limitName(a.binding_limit, a.model_name);
+    switch (a.verdict) {
+    case 'blocked':
+        return { cls: 'critical', word: 'Blocked',
+                 detail: a.binding_resets_at ? `${name} resets ${fmtAbs(a.binding_resets_at, now)}`
+                                             : `${name} limit reached` };
+    case 'tight':
+        return { cls: 'warning', word: 'Tight', detail: `${name} ${Math.round(100 - a.binding_remaining)}% used` };
+    case 'ready':
+        // Usable now, but a limit is forecast to run out before its reset: say so in amber.
+        if (a.early_limit) {
+            return { cls: 'warning', word: 'Ready',
+                     detail: `${limitName(a.early_limit, a.model_name)} runs out ~${fmtRel(a.early_hours)} early` };
+        }
+        return { cls: 'ok', word: 'Ready', detail: `${Math.round(a.binding_remaining)}% left` };
+    default:
+        return { cls: 'none', word: 'No reading', detail: '' };
+    }
+}
+
+// Ideal-pace Target line: even use from 0% at period start to 100% at reset.
+// Each point carries periodStartAt frozen at insert time; the fallback period
+// length only covers rows that predate that column. Output stays 1:1 aligned
+// with the input. With `activeOnly` (session), a window without any usage gets
+// no ramp: a 5h window only starts on first use, so idle ramps are noise.
+function idealLine(data, fallbackPeriodHours, activeOnly) {
+    if (!Array.isArray(data) || data.length < 1) return [];
+    const fallbackMs = fallbackPeriodHours * 3600000;
+    const key = p => p.periodStartAt || p.resetAt;
+    const active = new Set();
+    if (activeOnly) {
+        for (const p of data) if (p.resetAt && p.y > 0) active.add(key(p));
+    }
+    return data.map(point => {
+        const empty = { x: point.x, y: null, periodStart: null };
+        if (!point.resetAt) return empty;
+        if (activeOnly && !active.has(key(point))) return empty;
+        const resetMs = new Date(point.resetAt).getTime();
+        const startMs = point.periodStartAt ? new Date(point.periodStartAt).getTime()
+                                            : resetMs - fallbackMs;
+        if (resetMs - startMs <= 0) return empty;
+        const ideal = ((new Date(point.x).getTime() - startMs) / (resetMs - startMs)) * 100;
+        return { x: point.x, y: Math.max(0, Math.min(ideal, 100)), periodStart: startMs };
+    });
+}
+
+if (typeof module === 'object' && module.exports) {
+    module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
+                       levelClass, meterClass, limitName, limitVerdict, accountVerdictLine,
+                       idealLine, capitalize, SEVERITY };
+}
