@@ -293,3 +293,12 @@ def test_phone_layout_is_always_one_column():
     assert js("L.maxColumns(560)") == 2                 # what fits the bar's width
     assert js("L.maxColumns(560, true)") == 1           # phone breakpoint wins
     assert js("L.maxColumns(1210, false)") == 4
+
+
+def test_blocked_wins_over_a_passed_reset():
+    """Greptile on PR #4: a session whose reset has passed while the weekly limit
+    is still exhausted reads "Blocked by weekly"; its colour must say so too."""
+    assert _sev("{used: 30, forecast: 'ok', blocked: true, resetPassed: true}") == 'critical'
+    assert _sev("{used: 100, resetPassed: true}") == 'none'      # unblocked: still grey
+    v = _verdict(30, '2026-12-01T11:00:00Z', 'null', "{name: 'weekly', resetsAt: '2026-12-04T01:00:00Z'}")
+    assert v == {'cls': 'critical', 'text': 'Blocked by weekly · resets Fri 4 Dec, 01:00'}

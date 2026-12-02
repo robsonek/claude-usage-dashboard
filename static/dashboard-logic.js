@@ -90,14 +90,16 @@ function fmtAgo(ts, now) {
 //   amber   when it is forecast to run out before its reset (any lead) or is
 //           tight (<= 20% remaining);
 //   emerald when the forecast says it lasts to the reset;
-//   grey    with no forecast and room left, or once the reset is due.
+//   grey    with no forecast and room left, or once the reset is due (unless
+//           another limit still blocks the account: that stays rose).
 // `forecast` is the backend forecast_severity: 'warning' and 'critical' both
 // mean "runs out early" here ('critical' only grades how early).
 const TIGHT_USED_PCT = 80;
 function limitSeverity({ used, forecast, blocked, resetPassed }) {
     if (used === null || used === undefined || !isFinite(used)) return 'none';
+    if (blocked) return 'critical';
     if (resetPassed) return 'none';
-    if (used >= 100 || blocked) return 'critical';
+    if (used >= 100) return 'critical';
     if (forecast === 'warning' || forecast === 'critical') return 'warning';
     if (used >= TIGHT_USED_PCT) return 'warning';
     return forecast === 'ok' ? 'ok' : 'none';
