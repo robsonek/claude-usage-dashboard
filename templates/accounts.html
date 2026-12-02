@@ -62,10 +62,23 @@
                 <button class="danger" onclick="delAcc({{ a.id }})">Delete</button>
                 {% if a.is_active and auto %}
                 {% if auto.enabled %}
-                <span class="acc-auto"
+                {% set st = a.get('auto_status') or {'kind': 'on'} %}
+                <span class="acc-auto" data-kind="{{ st.kind }}"
                       data-ok-at="{{ auto.last_ok_at.isoformat() if auto.last_ok_at else '' }}"
                       data-hold-until="{{ auto.hold_until.isoformat() if auto.hold_until else '' }}"
-                      data-error="{{ auto.last_error or '' }}">auto: on — starts the next window when this one ends</span>
+                      data-global-until="{{ global_hold[0].isoformat(timespec='seconds') if global_hold else '' }}">
+                {%- if st.kind in ('hold', 'global', 'last_start') -%}
+                {%- set at_html -%}<time class="auto-time" datetime="{{ st.at.isoformat(timespec='seconds') }}">{{ st.at.strftime('%Y-%m-%d %H:%M') }} UTC</time>{%- endset -%}
+                {%- endif -%}
+                {%- if st.kind == 'hold' -%}
+                auto: waiting after error until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
+                {%- elif st.kind == 'global' -%}
+                auto: all accounts paused until {{ at_html }}{% if st.detail %} ({{ st.detail }}){% endif %}
+                {%- elif st.kind == 'last_start' -%}
+                auto: last start {{ at_html }}
+                {%- else -%}
+                auto: on — starts the next window when this one ends
+                {%- endif -%}</span>
                 {% elif auto.last_error %}
                 <span class="acc-auto">auto: {{ auto.last_error }}</span>
                 {% endif %}
@@ -699,7 +712,7 @@ async function toggleAuto(btn) {
 document.querySelectorAll('.auto-toggle').forEach(btn => {
     btn.addEventListener('click', () => toggleAuto(btn));
 });
-// Auto 5h status line: format the ISO timestamps in local time.
+// Auto 5h status line: the server picks the line; show its time in local time.
 function fmtAutoTime(iso) {
     const d = new Date(iso);
     if (isNaN(d)) return iso;
@@ -707,13 +720,8 @@ function fmtAutoTime(iso) {
     return d.toDateString() === new Date().toDateString()
         ? hm : d.toLocaleDateString([], {day:'2-digit', month:'short'}) + ' ' + hm;
 }
-document.querySelectorAll('.acc-auto[data-ok-at]').forEach(el => {
-    const hold = el.dataset.holdUntil, ok = el.dataset.okAt, err = el.dataset.error;
-    if (hold && new Date(hold) > new Date()) {
-        el.textContent = 'auto: waiting after error until ' + fmtAutoTime(hold) + (err ? ' (' + err + ')' : '');
-    } else if (ok) {
-        el.textContent = 'auto: last start ' + fmtAutoTime(ok);
-    }
+document.querySelectorAll('.acc-auto time.auto-time').forEach(t => {
+    t.textContent = fmtAutoTime(t.getAttribute('datetime'));
 });
 </script>
 </body>

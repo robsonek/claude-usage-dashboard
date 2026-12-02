@@ -347,7 +347,7 @@ def test_network_error_is_soft(db, monkeypatch):
     assert state['soft_streak'] == 1
     assert state['hold_until'] == NOW + timedelta(seconds=60)
     assert state['enabled'] is True
-    assert rs.stopped is False
+    assert rs.stopped is True                 # F1: any transient error stops the run
     assert len(s.calls) == 1                  # no retry on another model
     assert 5 in db.get_prompt_locks(0)        # the request may have left: lock kept
 
@@ -363,7 +363,7 @@ def test_5xx_is_soft(db, monkeypatch, status):
     assert state['last_error'] == f'HTTP {status}'
     assert state['soft_streak'] == 1
     assert state['enabled'] is True
-    assert rs.stopped is False
+    assert rs.stopped is True                 # F1: any transient error stops the run
     assert len(s.calls) == 1
 
 
@@ -595,3 +595,117 @@ def test_prompt_text_never_in_messages_or_errors(db, monkeypatch, script, kind):
     for text in (out.message, state['last_error'] or ''):
         assert prompt not in text
         assert TOKEN not in text
+
+
+# ---- F1: shared hold across runs and accounts ----
+
+def test_constant_global_hold_after_403():
+    assert auto_primer.GLOBAL_HOLD_AFTER_403_S == 3600
+
+
+@pytest.mark.parametrize('status, error', [
+    (429, 'HTTP 429'), (529, 'HTTP 529'), (500, 'HTTP 500'), (None, 'network error'),
+])
+def test_transient_error_stops_run_and_sets_global_hold(db, monkeypatch, status, error):
+    a = _add(db)
+    _use(monkeypatch, _api_error(status))
+    rs = auto_primer.RunState()
+    out = _run(db, a, run_state=rs)
+    assert out.kind == 'soft_error'
+    assert rs.stopped is True
+    hold = db.get_auto_prime_state(a)['hold_until']
+    assert hold == NOW + timedelta(seconds=60)
+    assert db.get_auto_prime_global_hold() == (hold, f'{error} on account {a}')
+
+
+def test_global_hold_follows_the_accounts_ladder_rung(db, monkeypatch):
+    a = _add(db)
+    _use(monkeypatch, _api_error(529))
+    db.record_auto_prime_soft_failure(a, NOW - timedelta(seconds=1), 'HTTP 529')
+    db.record_auto_prime_soft_failure(a, NOW - timedelta(seconds=1), 'HTTP 529')
+    out = _run(db, a)                          # third rung: 600 s
+    assert out.kind == 'soft_error'
+    assert db.get_auto_prime_global_hold()[0] == NOW + timedelta(seconds=600)
+
+
+def test_global_hold_blocks_other_accounts_in_later_runs(db, monkeypatch):
+    a = _add(db, 'a@x.com')
+    b = _add(db, 'b@x.com')
+    s = _use(monkeypatch, _api_error(429), {'id': 'msg_ok'})
+    assert _run(db, a).kind == 'soft_error'
+    # A new collector run (fresh RunState) 30 s later: the shared hold is on.
+    out = _run(db, b, now=NOW + timedelta(seconds=30))
+    assert out == auto_primer.Outcome('run_stopped')
+    assert len(s.calls) == 1
+    assert len(db.get_prompt_locks(0)) == 1    # b never claimed a prompt
+    # Once the shared hold has passed, b sends.
+    assert _run(db, b, now=NOW + timedelta(seconds=61)).kind == 'sent'
+
+
+def test_persistent_429_one_send_per_ladder_step_across_accounts(db, monkeypatch):
+    """4 accounts, Auto on, idle windows, every send answered 429: one collector
+    run every 120 s for 60 min sends once per elapsed ladder step, never while
+    the shared hold is on."""
+    ids = [_add(db, f'{c}@x.com') for c in 'abcd']
+    s = _use(monkeypatch, _api_error(429))
+    send_minutes = []
+    for tick in range(30):                     # 0, 2, ..., 58 min
+        now = NOW + timedelta(seconds=120 * tick)
+        hold = db.get_auto_prime_global_hold()
+        before = len(s.calls)
+        rs = auto_primer.RunState()
+        for acc_id in ids:
+            _run(db, acc_id, run_state=rs, now=now)
+        sent = len(s.calls) - before
+        assert sent <= 1
+        if sent:
+            assert hold is None or hold[0] <= now
+            send_minutes.append(tick * 2)
+    # Sends at 0, then after each elapsed rung: +60 s -> 2, +300 s -> 8,
+    # +600 s -> 18, +1800 s -> 48; the 3600 s rung runs past the hour.
+    assert send_minutes == [0, 2, 8, 18, 48]
+
+
+def test_403_holds_every_other_account_for_an_hour(db, monkeypatch):
+    a = _add(db, 'a@x.com')
+    b = _add(db, 'b@x.com')
+    c = _add(db, 'c@x.com')
+    s = _use(monkeypatch, _api_error(403), {'id': 'msg_ok'})
+    assert _run(db, a).kind == 'disabled'
+    assert db.get_auto_prime_global_hold() == (
+        NOW + timedelta(seconds=3600), f'HTTP 403 on account {a}')
+    for minutes in range(2, 60, 2):
+        now = NOW + timedelta(minutes=minutes)
+        rs = auto_primer.RunState()
+        for x in (b, c):
+            assert _run(db, x, run_state=rs, now=now).kind == 'run_stopped'
+    assert _run(db, b, now=NOW + timedelta(seconds=3599)).kind == 'run_stopped'
+    assert len(s.calls) == 1
+    assert _run(db, b, now=NOW + timedelta(seconds=3601)).kind == 'sent'
+
+
+@pytest.mark.parametrize('status, writer', [
+    (429, 'record_auto_prime_soft_failure'),
+    (403, 'disable_auto_prime'),
+])
+def test_global_hold_write_failure_still_records_account_state(db, monkeypatch,
+                                                               status, writer):
+    a = _add(db)
+    _use(monkeypatch, _api_error(status))
+    calls = []
+    real = getattr(db, writer)
+
+    def broken(*args, **kw):
+        raise RuntimeError('db write failed')
+
+    def spy(*args, **kw):
+        calls.append(writer)
+        return real(*args, **kw)
+
+    monkeypatch.setattr(db, 'set_auto_prime_global_hold', broken)
+    monkeypatch.setattr(db, writer, spy)
+    rs = auto_primer.RunState()
+    with pytest.raises(RuntimeError):
+        _run(db, a, run_state=rs)
+    assert rs.stopped is True
+    assert calls == [writer]

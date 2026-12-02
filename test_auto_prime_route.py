@@ -1,9 +1,10 @@
 """Route + template tests for the per-account 'Auto 5h' toggle and status line."""
 import os
+import re
 
 os.environ.setdefault('ALLOW_DEFAULT_CREDENTIALS', '1')
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from cryptography.fernet import Fernet
@@ -98,3 +99,66 @@ def test_toggle_handler_uses_data_attributes():
         src = f.read()
     assert "querySelectorAll('.auto-toggle')" in src
     assert 'toggleAuto({{' not in src
+
+
+# ---- F1: shared hold on the panel ----
+
+def _status_line(html):
+    """Plain text of the first Auto 5h status line in the page (tags stripped)."""
+    m = re.search(r'<span class="acc-auto"[^>]*>(.*?)</span>', html, re.S)
+    assert m, 'no Auto 5h status line rendered'
+    return ' '.join(re.sub(r'<[^>]+>', '', m.group(1)).split())
+
+
+def test_panel_shows_global_hold_line(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    until = datetime.now(timezone.utc) + timedelta(minutes=30)
+    db.set_auto_prime_global_hold(until, 'HTTP 429 rate_limit_error on account 7')
+    html = client.get('/accounts').get_data(as_text=True)
+    line = _status_line(html)
+    assert line.startswith('auto: all accounts paused until ')
+    assert line.endswith(' (HTTP 429 rate_limit_error on account 7)')
+    assert f'data-global-until="{until.isoformat(timespec="seconds")}"' in html
+
+
+def test_panel_own_hold_wins_over_global_hold(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    now = datetime.now(timezone.utc)
+    db.record_auto_prime_soft_failure(a, now + timedelta(minutes=5), 'HTTP 529')
+    db.set_auto_prime_global_hold(now + timedelta(minutes=30), 'HTTP 429 on account 9')
+    line = _status_line(client.get('/accounts').get_data(as_text=True))
+    assert line.startswith('auto: waiting after error until ')
+    assert line.endswith(' (HTTP 529)')
+
+
+def test_panel_ignores_global_hold_in_the_past(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    db.set_auto_prime_global_hold(datetime.now(timezone.utc) - timedelta(minutes=1),
+                                  'HTTP 429 on account 9')
+    line = _status_line(client.get('/accounts').get_data(as_text=True))
+    assert line == 'auto: on — starts the next window when this one ends'
+
+
+def test_panel_global_hold_not_shown_for_disabled_account(client):
+    db = app_module._db
+    _add(db)
+    db.set_auto_prime_global_hold(datetime.now(timezone.utc) + timedelta(minutes=30),
+                                  'HTTP 403 on account 9')
+    html = client.get('/accounts').get_data(as_text=True)
+    assert 'class="acc-auto"' not in html
+
+
+def test_panel_shows_last_start_after_a_send(client):
+    db = app_module._db
+    a = _add(db)
+    db.set_auto_prime_enabled(a, True)
+    db.record_auto_prime_sent(a, datetime.now(timezone.utc) - timedelta(minutes=40))
+    line = _status_line(client.get('/accounts').get_data(as_text=True))
+    assert line.startswith('auto: last start ')
+    assert line.endswith(' UTC')

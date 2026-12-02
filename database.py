@@ -174,6 +174,15 @@ class UsageDatabase:
                 claimed_at REAL NOT NULL
             )
         """)
+        # Auto 5h: one shared hold for every account after a transient error or
+        # a 403 (a single row, id 1).
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS auto_prime_global (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                hold_until TEXT,
+                reason TEXT
+            )
+        """)
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_snapshots_account_id ON snapshots(account_id)")
         self.conn.commit()
@@ -859,6 +868,29 @@ class UsageDatabase:
     def unlock_prompt(self, index: int) -> None:
         self.conn.execute(
             "DELETE FROM auto_prime_prompt_locks WHERE prompt_index=?", (index,))
+        self.conn.commit()
+
+    def get_auto_prime_global_hold(self) -> Optional[tuple[datetime, str]]:
+        """(hold_until as aware UTC, reason) of the shared hold, or None."""
+        row = self.conn.execute(
+            "SELECT hold_until, reason FROM auto_prime_global WHERE id=1").fetchone()
+        if row is None or not row['hold_until']:
+            return None
+        return self._parse_utc(row['hold_until']), row['reason']
+
+    def set_auto_prime_global_hold(self, until: datetime, reason: str) -> None:
+        """Hold every account's Auto 5h until `until`; never shortens a longer hold.
+
+        The stored hold is max(existing, until), and the reason follows it.
+        """
+        current = self.get_auto_prime_global_hold()
+        if current is not None and current[0] >= until:
+            return
+        self.conn.execute(
+            "INSERT INTO auto_prime_global (id, hold_until, reason) VALUES (1, ?, ?)"
+            " ON CONFLICT(id) DO UPDATE SET hold_until=excluded.hold_until,"
+            " reason=excluded.reason",
+            (self._iso_utc(until), reason))
         self.conn.commit()
 
     def rename_account(self, account_id, label: str):

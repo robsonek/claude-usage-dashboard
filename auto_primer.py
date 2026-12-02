@@ -8,7 +8,9 @@ prompt is locked for 24 h across all accounts) and send it with
 auf.send_auto_primer, a request shaped like the Claude Code CLI's. The answer is
 classified: 2xx = sent (unconfirmed until a later poll shows the window running),
 transient errors climb a back-off ladder, permanent errors switch the automat off
-for that account until it is turned back on by hand.
+for that account until it is turned back on by hand. A transient error or a 403
+also sets a hold shared by every account (stored in the DB, so it outlives the
+collector run): at most one rejected send per back-off step across all accounts.
 
 Modelled on the auto-refresh of tombii/better-ccflare (MIT): the same prompt pool,
 24 h prompt lock and back-off ladder. Deliberate difference: one permanent (4xx)
@@ -41,13 +43,12 @@ SETTLE_S = 1800
 UNCONFIRMED_LIMIT_S = 18000
 # A drawn prompt is not drawn again (by any account) for this long.
 PROMPT_COOLDOWN_S = 86400
+# A 403 (possibly an IP-wide block) holds every account's automat this long.
+GLOBAL_HOLD_AFTER_403_S = 3600
 
 REASON_UNCONFIRMED = 'Disabled: the message was accepted but no 5h window started.'
 REASON_401 = 'Disabled: HTTP 401 — use Refresh session, then turn Auto 5h back on.'
 REASON_404 = 'Disabled: HTTP 404 — none of the auto 5h models is available.'
-
-# A 429 or 403 may be an IP-wide penalty: no further sends in this collector run.
-_RUN_STOP_STATUSES = (429, 403)
 
 
 @dataclass
@@ -103,7 +104,8 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
       5. back-off hold not over                 -> holding
       6. last accepted send < SETTLE_S ago      -> settling
       7. last send never showed a window        -> unconfirmed_disabled
-      8. a 429/403 earlier in this run          -> run_stopped
+      8. a transient error / 403 earlier in this
+         run, or the shared hold not over       -> run_stopped
       9. no free prompt                         -> pool_empty
      10. send                                   -> sent / soft_error / disabled
     """
@@ -151,8 +153,12 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
         db.disable_auto_prime(acc_id, REASON_UNCONFIRMED)
         return Outcome('unconfirmed_disabled', f'{tag}: {REASON_UNCONFIRMED}')
 
-    # 8. Another account got 429/403 in this run: no more sends until next run.
+    # 8. A transient error or a 403 earlier in this run stops every send; the
+    # shared hold it set keeps later runs quiet until it is over.
     if run_state.stopped:
+        return Outcome('run_stopped')
+    global_hold = db.get_auto_prime_global_hold()
+    if global_hold is not None and global_hold[0] > now:
         return Outcome('run_stopped')
 
     # 9. Draw a prompt (24 h lock across all accounts).
@@ -199,14 +205,19 @@ def _send(db, account: Dict[str, Any], index: int, state: Dict[str, Any],
             answered = True
             continue
         # Stop the run before any DB write, so a failing write cannot let the
-        # next account send after a 429/403.
-        if status in _RUN_STOP_STATUSES:
+        # next account send after a transient error or a 403 (either may be an
+        # IP-wide penalty). The shared hold is written before the account's own
+        # state; the account's write happens even if the shared one fails.
+        if _is_transient(status) or status == 403:
             run_state.stopped = True
         if _is_transient(status):
             step = LADDER_S[min(state['soft_streak'], len(LADDER_S) - 1)]
             hold = now + timedelta(seconds=step)
             error = f'HTTP {status}' if status is not None else 'network error'
-            db.record_auto_prime_soft_failure(acc_id, hold, error)
+            try:
+                db.set_auto_prime_global_hold(hold, f'{error} on account {acc_id}')
+            finally:
+                db.record_auto_prime_soft_failure(acc_id, hold, error)
             return Outcome('soft_error', f'{tag}: {error} on prompt #{index} '
                                          f'({model}); next try after {_utc_text(hold)}')
         if status == 401:
@@ -215,6 +226,12 @@ def _send(db, account: Dict[str, Any], index: int, state: Dict[str, Any],
             reason = REASON_404
         else:
             reason = f'Disabled: HTTP {status}'
-        db.disable_auto_prime(acc_id, reason)
+        try:
+            if status == 403:
+                db.set_auto_prime_global_hold(
+                    now + timedelta(seconds=GLOBAL_HOLD_AFTER_403_S),
+                    f'HTTP 403 on account {acc_id}')
+        finally:
+            db.disable_auto_prime(acc_id, reason)
         return Outcome('disabled', f'{tag}: {reason} (prompt #{index}, {model})')
     raise AssertionError('unreachable: the last model always returns')

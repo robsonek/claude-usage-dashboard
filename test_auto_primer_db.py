@@ -117,3 +117,47 @@ def test_get_auto_prime_states_keyed_by_id(db):
     states = db.get_auto_prime_states()
     assert states[a]['enabled'] is True
     assert states[b]['enabled'] is False
+
+
+# ---- F1: shared hold across runs and accounts ----
+
+def test_global_hold_absent_by_default(db):
+    assert db.get_auto_prime_global_hold() is None
+
+
+def test_global_hold_roundtrip_is_aware_utc(db):
+    until = datetime.now(timezone.utc) + timedelta(seconds=60)
+    db.set_auto_prime_global_hold(until, 'HTTP 429 on account 1')
+    got_until, reason = db.get_auto_prime_global_hold()
+    assert got_until == until
+    assert got_until.tzinfo is not None
+    assert got_until.utcoffset() == timedelta(0)
+    assert reason == 'HTTP 429 on account 1'
+
+
+def test_global_hold_never_shortened(db):
+    now = datetime.now(timezone.utc)
+    db.set_auto_prime_global_hold(now + timedelta(seconds=3600), 'HTTP 403 on account 1')
+    db.set_auto_prime_global_hold(now + timedelta(seconds=60), 'HTTP 429 on account 2')
+    assert db.get_auto_prime_global_hold() == (
+        now + timedelta(seconds=3600), 'HTTP 403 on account 1')
+    db.set_auto_prime_global_hold(now + timedelta(seconds=7200), 'network error on account 3')
+    assert db.get_auto_prime_global_hold() == (
+        now + timedelta(seconds=7200), 'network error on account 3')
+    count = db.conn.execute("SELECT COUNT(*) FROM auto_prime_global").fetchone()[0]
+    assert count == 1
+
+
+def test_global_hold_survives_reopen(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
+    crypto_util._reset_cache()
+    path = str(tmp_path / 'g.db')
+    until = datetime.now(timezone.utc) + timedelta(seconds=300)
+    d1 = UsageDatabase(path)
+    d1.set_auto_prime_global_hold(until, 'HTTP 529 on account 4')
+    d1.close()
+    d2 = UsageDatabase(path)
+    try:
+        assert d2.get_auto_prime_global_hold() == (until, 'HTTP 529 on account 4')
+    finally:
+        d2.close()
