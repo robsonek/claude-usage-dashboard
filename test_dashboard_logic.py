@@ -109,3 +109,17 @@ def test_session_target_skips_idle_windows():
     assert ys[:2] == [None, None]              # idle window: no ramp
     assert ys[2] == 20 and ys[3] == 40         # active window keeps its ramp
     assert js(f"L.idealLine({data}, 5, false).map(p => p.y)")[0] == 20   # weekly etc. unchanged
+
+
+def test_best_now_note_only_promises_what_forecasts_support():
+    """Greptile on PR #3: never claim every limit lasts unless every limit with a
+    reading has a forecast that says so."""
+    lasts = ("{weekly_remaining: 80, weekly_forecast: 'ok', session_remaining: 70, session_forecast: 'ok', "
+             "model_remaining: null, model_forecast: null}")
+    assert js(f"L.bestNowNote({lasts})") == 'best now: most headroom, and every limit lasts to its reset'
+    unknown = ("{weekly_remaining: 80, weekly_forecast: null, session_remaining: 70, session_forecast: 'ok', "
+               "model_remaining: null, model_forecast: null}")
+    assert js(f"L.bestNowNote({unknown})") == 'best now: most headroom'
+    early = ("{weekly_remaining: 80, weekly_forecast: 'critical', session_remaining: 70, session_forecast: 'ok', "
+             "early_limit: 'weekly', early_hours: 18}")
+    assert js(f"L.bestNowNote({early})") == 'best now: most headroom'

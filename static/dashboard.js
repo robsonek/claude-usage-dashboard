@@ -2,7 +2,7 @@
 // Pure helpers (time formats, verdicts, Target line) live in dashboard-logic.js,
 // loaded first: SEVERITY, capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
 // hoursUntil, levelClass, meterClass, limitName, limitVerdict,
-// accountVerdictLine, idealLine.
+// accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
 
@@ -178,7 +178,7 @@ function accountSentence(a, v) {
 // Hover text for an account card: the verdict sentence, plus why it is "best now".
 function cardTooltip(a, v) {
     let text = v.word + (v.detail ? ` · ${v.detail}` : '');
-    if (a.best_now) text += ' — best now: most headroom, and every limit lasts to its reset';
+    if (a.best_now) text += ' — ' + bestNowNote(a);
     return text;
 }
 

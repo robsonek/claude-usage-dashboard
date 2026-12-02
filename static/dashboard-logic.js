@@ -138,6 +138,18 @@ function limitVerdict({ used, resetsAt, prediction, blockedBy, now }) {
     return { cls: 'ok', text: `Lasts to reset · ~${spare}% to spare` };
 }
 
+// Why an account is "best now". Only promise that every limit lasts to its reset
+// when every limit with a reading has a forecast saying so: a missing forecast
+// (too little data) or an early run-out must not read as reassurance.
+function bestNowNote(a) {
+    const keys = ['weekly', 'session', 'model'].filter(k => a[`${k}_remaining`] !== null
+                                                       && a[`${k}_remaining`] !== undefined);
+    const lasts = !a.early_limit && keys.length > 0
+        && keys.every(k => a[`${k}_forecast`] === 'ok');
+    return lasts ? 'best now: most headroom, and every limit lasts to its reset'
+                 : 'best now: most headroom';
+}
+
 // First line of an account card, from /api/accounts' verdict fields.
 function accountVerdictLine(a, now) {
     const name = limitName(a.binding_limit, a.model_name);
@@ -187,7 +199,7 @@ function idealLine(data, fallbackPeriodHours, activeOnly) {
 }
 
 if (typeof module === 'object' && module.exports) {
-    module.exports = { parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
+    module.exports = { bestNowNote, parseTs, fmtAbs, fmtDay, fmtRel, fmtRelSpoken, fmtAgo, hoursUntil,
                        levelClass, meterClass, limitName, limitVerdict, accountVerdictLine,
                        idealLine, capitalize, SEVERITY };
 }
