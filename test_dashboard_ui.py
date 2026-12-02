@@ -9,6 +9,18 @@ def _read(rel):
         return f.read()
 
 
+def _dash():
+    """What the browser gets for the dashboard: the rendered page (the template
+    builds the per-limit cards in Jinja loops) plus its two static scripts."""
+    os.environ.setdefault("ALLOW_DEFAULT_CREDENTIALS", "1")
+    import app as app_module
+    c = app_module.app.test_client()
+    with c.session_transaction() as sess:
+        sess["logged_in"] = True
+    page = c.get("/").get_data(as_text=True)
+    return page + _read("static/dashboard.js") + _read("static/dashboard-logic.js")
+
+
 def test_css_has_new_tokens():
     css = _read("static/style.css")
     for token in ("--bg:", "--panel:", "--accent:", "--ok:", "--warn:",
@@ -24,7 +36,7 @@ def test_css_has_no_light_theme():
 
 
 def test_dashboard_has_no_theme_toggle():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "theme-toggle" not in html
     assert "toggleTheme" not in html
     assert "data-theme" not in html
@@ -32,14 +44,14 @@ def test_dashboard_has_no_theme_toggle():
 
 
 def test_dashboard_has_freshness_indicator():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert 'id="freshness"' in html
     assert 'id="fresh-text"' in html
     assert "updateFreshness" in html
 
 
 def test_status_cards_have_value_and_trend_hooks():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     for hook in ('id="weekly-used"', 'id="session-used"', 'id="model-used"',
                  'id="weekly-trend"', 'id="session-trend"', 'id="model-trend"',
                  'id="card-weekly"', 'id="card-session"', 'id="card-model"'):
@@ -47,7 +59,7 @@ def test_status_cards_have_value_and_trend_hooks():
 
 
 def test_chart_colors_swapped_to_palette():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "#22d3ee" in html      # weekly line (cyan)
     assert "#10b981" in html      # session line (green)
     assert "#a78bfa" in html      # model line (violet)
@@ -60,7 +72,7 @@ def test_chart_colors_swapped_to_palette():
 
 
 def test_status_cards_have_stale_value_markers():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     for hook in ('id="weekly-stale"', 'id="session-stale"', 'id="model-stale"',
                  'setStaleBadge', 'is-stale', 'staleAge'):
         assert hook in html, f"missing {hook}"
@@ -72,7 +84,7 @@ def test_status_cards_have_stale_value_markers():
 def test_apply_status_color_preserves_is_stale():
     """applyStatusColor must toggle only severity classes via classList, never
     reassign className wholesale (which would wipe the is-stale marker)."""
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "card.classList.remove('ok', 'warning', 'critical')" in html
     assert "'status-card ' + cls" not in html, \
         "wholesale className reset would drop the is-stale class"
@@ -82,7 +94,7 @@ def test_setStatusCard_clears_stale_badge_when_quota_absent():
     """When a quota is absent, setStatusCard resets the card to blanks and clears
     any prior stale marker, rather than leaving a frozen value on screen across
     refreshes."""
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "setStaleBadge(prefix, null)" in html
     assert "if (!q)" in html  # the blank-reset branch in setStatusCard
 
@@ -110,20 +122,22 @@ def test_login_has_no_theme_toggle():
 
 
 def test_status_color_is_forecast_aware():
-    html = _read("templates/dashboard.html")
-    assert "setStatusForecast" in html
-    assert "applyStatusColor" in html
-    assert "willExceed" in html
+    # The card colour now comes from the graded forecast verdict (one state for
+    # dot, meter and sentence); account meters escalate to forecast_severity.
+    html = _dash()
+    assert "limitVerdict" in html
+    assert "meterClass" in html
+    assert "_forecast" in html
 
 
 def test_ui_text_is_english():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     for pl in ("temu", "teraz", "Wiek ostatniego"):
         assert pl not in html, f"Polish text leaked: {pl}"
 
 
 def test_session_chart_has_daily_peak_envelope():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "dailyPeakEnvelope" in html
     assert "Daily peak" in html
 
@@ -131,7 +145,7 @@ def test_session_chart_has_daily_peak_envelope():
 def test_dashboard_uses_smart_polling_heartbeat():
     """Refresh is event-driven: a lightweight heartbeat polls the latest
     snapshot timestamp and only triggers the heavy refresh when it changed."""
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "POLL_INTERVAL_MS" in html
     assert "lastSnapshotTs" in html
     assert "heartbeat" in html
@@ -142,7 +156,7 @@ def test_dashboard_uses_smart_polling_heartbeat():
 def test_dashboard_dropped_blind_5min_full_refresh():
     """The old blind 'full refresh every 5 minutes' interval must be gone —
     heavy refreshes are now gated on a new snapshot, not a wall clock."""
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "5 * 60 * 1000" not in html
 
 
@@ -150,13 +164,13 @@ def test_dashboard_does_not_load_scripts_from_third_party_cdn():
     """Audit point 3: no runtime <script src> to a third-party CDN. A floating
     version with no SRI means a compromised CDN injects arbitrary JS into the
     logged-in dashboard. Chart libs are vendored under static/ instead."""
-    html = _read("templates/dashboard.html")
+    html = _dash()
     for cdn in ("cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"):
         assert cdn not in html, f"third-party CDN reference still present: {cdn}"
 
 
 def test_dashboard_vendors_chart_libs_locally():
-    html = _read("templates/dashboard.html")
+    html = _dash()
     assert "vendor/chart.umd.min.js" in html
     assert "vendor/chartjs-adapter-date-fns.bundle.min.js" in html
     chart = os.path.join(BASE, "static/vendor/chart.umd.min.js")
