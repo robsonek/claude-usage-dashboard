@@ -158,6 +158,22 @@ class UsageDatabase:
         # before this column existed.
         if 'organization_uuid' not in acc_cols:
             cursor.execute("ALTER TABLE accounts ADD COLUMN organization_uuid TEXT")
+        # Auto 5h: per-account automatic window start (state) + shared prompt locks.
+        for col, ddl in (
+                ('auto_prime_enabled', 'INTEGER NOT NULL DEFAULT 0'),
+                ('auto_prime_last_ok_at', 'TEXT'),
+                ('auto_prime_unconfirmed', 'INTEGER NOT NULL DEFAULT 0'),
+                ('auto_prime_hold_until', 'TEXT'),
+                ('auto_prime_soft_streak', 'INTEGER NOT NULL DEFAULT 0'),
+                ('auto_prime_last_error', 'TEXT')):
+            if col not in acc_cols:
+                cursor.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS auto_prime_prompt_locks (
+                prompt_index INTEGER PRIMARY KEY,
+                claimed_at REAL NOT NULL
+            )
+        """)
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_snapshots_account_id ON snapshots(account_id)")
         self.conn.commit()
@@ -752,6 +768,97 @@ class UsageDatabase:
     def set_account_active(self, account_id, is_active: bool):
         self.conn.execute("UPDATE accounts SET is_active=? WHERE id=?",
                           (1 if is_active else 0, account_id))
+        self.conn.commit()
+
+    # ---- Auto 5h state and prompt locks ----
+
+    @staticmethod
+    def _iso_utc(dt: datetime) -> str:
+        return dt.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
+    def _parse_utc(value) -> Optional[datetime]:
+        return datetime.fromisoformat(value) if value else None
+
+    def _auto_prime_row_to_state(self, row) -> Dict[str, Any]:
+        return {
+            'enabled': bool(row['auto_prime_enabled']),
+            'last_ok_at': self._parse_utc(row['auto_prime_last_ok_at']),
+            'unconfirmed': bool(row['auto_prime_unconfirmed']),
+            'hold_until': self._parse_utc(row['auto_prime_hold_until']),
+            'soft_streak': row['auto_prime_soft_streak'],
+            'last_error': row['auto_prime_last_error'],
+        }
+
+    _AUTO_PRIME_COLS = ("auto_prime_enabled, auto_prime_last_ok_at,"
+                        " auto_prime_unconfirmed, auto_prime_hold_until,"
+                        " auto_prime_soft_streak, auto_prime_last_error")
+
+    def get_auto_prime_state(self, account_id: int) -> Optional[Dict[str, Any]]:
+        row = self.conn.execute(
+            f"SELECT {self._AUTO_PRIME_COLS} FROM accounts WHERE id=?",
+            (account_id,)).fetchone()
+        return self._auto_prime_row_to_state(row) if row else None
+
+    def get_auto_prime_states(self) -> Dict[int, Dict[str, Any]]:
+        rows = self.conn.execute(
+            f"SELECT id, {self._AUTO_PRIME_COLS} FROM accounts").fetchall()
+        return {r['id']: self._auto_prime_row_to_state(r) for r in rows}
+
+    def set_auto_prime_enabled(self, account_id: int, enabled: bool) -> bool:
+        cur = self.conn.execute(
+            "UPDATE accounts SET auto_prime_enabled=?, auto_prime_soft_streak=0,"
+            " auto_prime_hold_until=NULL, auto_prime_unconfirmed=0,"
+            " auto_prime_last_error=NULL WHERE id=?",
+            (1 if enabled else 0, account_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def record_auto_prime_sent(self, account_id: int, at: datetime) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET auto_prime_last_ok_at=?, auto_prime_unconfirmed=1,"
+            " auto_prime_soft_streak=0, auto_prime_hold_until=NULL,"
+            " auto_prime_last_error=NULL WHERE id=?",
+            (self._iso_utc(at), account_id))
+        self.conn.commit()
+
+    def record_auto_prime_soft_failure(self, account_id: int,
+                                       hold_until: datetime, error: str) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET auto_prime_soft_streak=auto_prime_soft_streak+1,"
+            " auto_prime_hold_until=?, auto_prime_last_error=? WHERE id=?",
+            (self._iso_utc(hold_until), error, account_id))
+        self.conn.commit()
+
+    def disable_auto_prime(self, account_id: int, reason: str) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET auto_prime_enabled=0, auto_prime_last_error=?,"
+            " auto_prime_unconfirmed=0, auto_prime_hold_until=NULL,"
+            " auto_prime_soft_streak=0 WHERE id=?",
+            (reason, account_id))
+        self.conn.commit()
+
+    def confirm_auto_prime(self, account_id: int) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET auto_prime_unconfirmed=0 WHERE id=?", (account_id,))
+        self.conn.commit()
+
+    def get_prompt_locks(self, since: float) -> Dict[int, float]:
+        rows = self.conn.execute(
+            "SELECT prompt_index, claimed_at FROM auto_prime_prompt_locks"
+            " WHERE claimed_at > ?", (since,)).fetchall()
+        return {r['prompt_index']: r['claimed_at'] for r in rows}
+
+    def lock_prompt(self, index: int, at: float) -> None:
+        self.conn.execute(
+            "INSERT INTO auto_prime_prompt_locks (prompt_index, claimed_at)"
+            " VALUES (?, ?) ON CONFLICT(prompt_index)"
+            " DO UPDATE SET claimed_at=excluded.claimed_at", (index, at))
+        self.conn.commit()
+
+    def unlock_prompt(self, index: int) -> None:
+        self.conn.execute(
+            "DELETE FROM auto_prime_prompt_locks WHERE prompt_index=?", (index,))
         self.conn.commit()
 
     def rename_account(self, account_id, label: str):
