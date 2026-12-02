@@ -363,3 +363,64 @@ def test_toast_close_button_is_styled_and_a_phone_touch_target():
     block = _phone_block(css, '/* Toast close button')
     tc = _rule(block, '.accounts-page .toast .t-close')
     assert 'min-width:44px' in tc and 'min-height:44px' in tc
+
+
+# ---- 2. Tooltip-only text opens on keyboard focus or a tap ----
+
+LONG_ERROR = ('usage request failed: HTTPError: HTTP Error 401: Unauthorized — token refresh failed: '
+              'HTTP 400: invalid_grant (grant expired or revoked)')
+
+
+def _chip(p, cls, row):
+    return next(e for e in p.elements if cls in _cls(e) and _row_of(e) == str(row))
+
+
+def test_collector_error_chip_is_focusable_and_holds_the_full_text():
+    accounts = [dict(ACCOUNTS[0], last_error=LONG_ERROR)] + ACCOUNTS[1:]
+    html, p = _render(accounts)
+    chip = _chip(p, 'acc-error', 1)
+    assert chip['attrs'].get('tabindex') == '0'
+    assert chip['attrs'].get('title') == LONG_ERROR           # the mouse keeps its tooltip
+    assert _text(chip).endswith(LONG_ERROR)                   # whole text in the chip, cut by CSS only
+    assert '...' not in _text(chip)
+    # Screen readers hear what the chip is; the glyph is decoration.
+    assert '<span class="sr-only">Last poll error: </span>' in html
+    assert '<span aria-hidden="true">⚠</span>' in html
+    assert 'truncate(' not in _read(PAGE)
+
+
+def test_grant_chip_carries_its_sentence_inside():
+    _, p = _render()
+    chip = _chip(p, 'acc-age', 1)
+    assert chip['attrs'].get('tabindex') == '0'
+    assert 'grants expire' in chip['attrs'].get('title', '')
+    more = next(e for e in p.elements if 'chip-more' in _cls(e) and _row_of(e) == '1')
+    assert chip in more['up']
+    assert _text(chip).startswith('grant 3d')
+    assert 'grants expire ~28 days after authorization' in _text(more)
+    assert 'Refresh session' in _text(more)
+
+
+def test_chips_open_on_focus_and_wrap_on_phones():
+    css = _read('static/style.css')
+    err = _rule(css, '.accounts-page .acc-error:focus')
+    assert 'white-space:normal' in err and 'overflow:visible' in err and 'overflow-wrap:anywhere' in err
+    assert 'outline' in _rule(css, '.accounts-page .acc-error:focus-visible')
+    # The grant sentence is screen-reader text at rest and shown on focus.
+    rest = _rule(css, '.accounts-page .acc-age .chip-more')
+    assert 'clip:rect(0 0 0 0)' in rest and 'position:absolute' in rest
+    shown = _rule(css, '.accounts-page .acc-age:focus .chip-more')
+    assert 'position:static' in shown and 'clip:auto' in shown
+    assert 'white-space:normal' in _rule(css, '.accounts-page .acc-age:focus')
+    phone = _phone_block(css, '/* Open chips')
+    assert 'max-width:100%' in _rule(phone, '.accounts-page .acc-age:focus')
+    # No hover expansion: the mouse has the tooltip, and the row does not jump.
+    assert '.acc-error:hover' not in css and '.acc-age:hover' not in css
+
+
+def test_a_tap_focuses_the_chips():
+    src = _read(PAGE)
+    i = src.index("document.querySelectorAll('.acc-error, .acc-age').forEach(")
+    wiring = src[i:src.index('});', i) + 3]
+    assert "addEventListener('click', () => chip.focus())" in wiring
+    assert "e.key === 'Escape'" in wiring and 'chip.blur()' in wiring

@@ -451,3 +451,16 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
   /* Toast close button: a full touch target that fits in the toast's own padding */
   .accounts-page .toast .t-close{min-width:44px;min-height:44px;margin:-12px -14px -12px -4px}
 }
+
+/* Accounts page: the collector-error and grant chips are cut to one line at
+   rest and open to their full text on keyboard focus or a tap (the .acc-auto
+   pattern). No hover expansion: the mouse keeps the tooltip, the row stays put. */
+.accounts-page .acc-error:focus{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+.accounts-page .acc-error:focus-visible{outline:1px solid var(--warn);outline-offset:2px}
+.accounts-page .acc-age .chip-more{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.accounts-page .acc-age:focus{white-space:normal;max-width:34ch;overflow-wrap:anywhere}
+.accounts-page .acc-age:focus .chip-more{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}
+@media(max-width:600px){
+  /* Open chips wrap inside the row on phones */
+  .accounts-page .acc-age:focus{max-width:100%}
+}

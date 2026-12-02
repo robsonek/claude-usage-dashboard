@@ -39,8 +39,10 @@
                 <span class="acc-name-line">
                     <span class="acc-label" id="acc-name-{{ a.id }}">{{ a.label }}</span>
                     {% if a.get('grant_age_days') is not none %}
+                    {#- The sentence is screen-reader text at rest and opens on focus or a tap. -#}
+                    {% set grant_tip = 'Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.' %}
                     <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}" tabindex="0"
-                          title="Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.">grant {{ a.grant_age_days }}d</span>
+                          title="{{ grant_tip }}">grant {{ a.grant_age_days }}d<span class="chip-more"> · {{ grant_tip }}</span></span>
                     {% endif %}
                 </span>
                 <span class="acc-email">{{ a.email or '—' }}</span>
@@ -66,7 +68,8 @@
             {% elif a.is_active and auto and not auto_on and auto.last_error %}
             <span class="acc-auto" tabindex="0">auto: {{ auto.last_error }}</span>
             {% endif %}
-            {% if a.last_error %}<span class="acc-error" title="{{ a.last_error }}">⚠ {{ a.last_error|truncate(70, True) }}</span>{% endif %}
+            {#- Cut to one line by CSS; the whole text opens on focus or a tap. -#}
+            {% if a.last_error %}<span class="acc-error" tabindex="0" title="{{ a.last_error }}"><span class="sr-only">Last poll error: </span><span aria-hidden="true">⚠</span> {{ a.last_error }}</span>{% endif %}
             <span class="acc-actions">
                 {% if a.is_active %}
                 <button class="primer" onclick="startSession({{ a.id }})" aria-describedby="acc-name-{{ a.id }}">Start 5h…</button>
@@ -892,6 +895,13 @@ document.querySelectorAll('.acc-auto time.auto-time').forEach(t => {
 });
 // The chip may be cut short on narrow rows; its tooltip carries the full text.
 document.querySelectorAll('.acc-auto').forEach(el => { el.title = el.textContent.trim(); });
+// The collector-error and grant chips open to their full text on focus. A tap
+// focuses them too (mobile Safari does not focus a tapped span by itself);
+// Escape or a tap elsewhere closes them.
+document.querySelectorAll('.acc-error, .acc-age').forEach(chip => {
+    chip.addEventListener('click', () => chip.focus());
+    chip.addEventListener('keydown', e => { if (e.key === 'Escape') chip.blur(); });
+});
 // Healthy state: the toggle's tooltip names the last start in local time.
 // The success toast of an op that reloaded the page, once.
 const flash = takeFlash();
