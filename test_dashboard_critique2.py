@@ -166,3 +166,14 @@ def test_time_range_buttons_sit_in_the_history_header(page, css):
     assert 'range-heading' not in page
     # phone keeps the 4x2 grid of 44px targets
     assert 'grid-template-columns:repeat(4,1fr)' in css and 'min-height:44px;padding:0;font-size:.74rem' in css
+
+
+# ---- Greptile on PR #4 ----
+
+def test_phone_breakpoint_caps_the_account_bar_at_one_column(css, js):
+    """The inline --cols written by layoutAccountBars() beats the stylesheet, so
+    the script applies the same phone breakpoint as the CSS phone rule."""
+    assert '@media(max-width:599.98px)' in css and '.dashboard-page .account-bar{--cols:1}' in css
+    assert "window.matchMedia('(max-width: 599.98px)')" in js
+    body = js[js.index('function layoutAccountBars()'):]
+    assert 'maxColumns(width, phoneLayout.matches)' in body[:body.index('\n}\n')]

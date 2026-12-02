@@ -257,9 +257,12 @@ function idealLine(data, fallbackPeriodHours, activeOnly) {
 // ---- Account bar: balanced rows of equal-width cards ----
 
 // How many ~260px cards (10px gaps) fit a bar `width` px wide; at least one.
+// On a phone (`phone`: the CSS phone breakpoint matches) always one: the inline
+// --cols the script writes would otherwise override the phone rule's --cols:1.
 const CARD_MIN_PX = 260;
 const CARD_GAP_PX = 10;
-function maxColumns(width) {
+function maxColumns(width, phone) {
+    if (phone) return 1;
     return Math.max(1, Math.floor((width + CARD_GAP_PX) / (CARD_MIN_PX + CARD_GAP_PX)));
 }
 

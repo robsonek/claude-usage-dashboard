@@ -295,12 +295,15 @@ function restoreAccountFocus(id) {
 // Balanced rows of equal-width cards, each bar on its own (5 active -> 3 + 2
 // even when the disabled bar is open), from how many ~260px cards fit;
 // recomputed on every render, on Show/Hide disabled and on resize.
+// Phones get one column: the same breakpoint as the CSS phone rule, which the
+// inline --cols would otherwise override.
+const phoneLayout = window.matchMedia('(max-width: 599.98px)');
 function layoutAccountBars() {
     const bars = [$('account-bar'), $('account-bar-disabled')];
     const cs = getComputedStyle(bars[0]);
     const width = $('account-section').clientWidth
         - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const maxCols = maxColumns(width);
+    const maxCols = maxColumns(width, phoneLayout.matches);
     for (const b of bars) {
         const cols = b.hidden ? 1 : balancedColumns(b.children.length, maxCols);
         b.style.setProperty('--cols', String(cols));

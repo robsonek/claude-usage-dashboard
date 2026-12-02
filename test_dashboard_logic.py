@@ -271,3 +271,13 @@ def test_max_columns_that_fit_the_bar():
 def test_account_bars_share_one_card_width():
     # active and disabled bars: each balanced, the wider column count wins
     assert js("typeof L.accountGridColumns") == 'undefined'   # bars are balanced separately
+
+
+# ---- Greptile on PR #4 ----
+
+def test_phone_layout_is_always_one_column():
+    """Greptile on PR #4: at 590-599px the bar still fits two cards, and the
+    inline --cols would override the phone rule's --cols:1."""
+    assert js("L.maxColumns(560)") == 2                 # what fits the bar's width
+    assert js("L.maxColumns(560, true)") == 1           # phone breakpoint wins
+    assert js("L.maxColumns(1210, false)") == 4
