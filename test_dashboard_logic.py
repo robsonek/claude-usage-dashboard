@@ -180,9 +180,21 @@ def _pts(minutes):
                            for i, m in enumerate(minutes)) + "]")
 
 
-def test_gap_limit_is_three_times_the_normal_interval():
-    assert js(f"L.gapLimit({_pts([0, 2, 4, 6, 8, 60])})") == 3 * 2 * 60000   # median step 2 min
-    assert js(f"L.gapLimit({_pts([0])})") is None
+def test_gap_limit_follows_the_expected_sampling_interval():
+    # 3x the expected step: the 2-min collector interval, or the step of a range
+    # thinned to ~2000 points by /api/history; never below 10 min.
+    assert js("L.gapLimit(24)") == 10 * 60000                    # 3 x 2 min = 6 -> 10 min floor
+    assert js("L.gapLimit(168)") == 3 * 168 * 3600000 // 2000      # 7d: ~5 min step -> ~15 min
+    assert js("L.gapLimit(1440)") == 3 * 1440 * 3600000 // 2000    # 2m: ~43 min step -> ~130 min
+    assert js("L.gapLimit(0)") is None
+    assert js("L.gapLimit(null)") is None
+
+
+def test_sparse_series_still_break_at_long_holes():
+    """Greptile on PR #4: readings at 0, 5 and 120 min have a 60-min median
+    step, so a median-based limit (3h) left the 115-min hole connected."""
+    out = js(f"L.breakGaps({_pts([0, 5, 120])}, L.gapLimit(24)).map(p => p.y)")
+    assert out == [0, 1, None, 2]
 
 
 def test_lines_break_at_gaps():

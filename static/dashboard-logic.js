@@ -286,16 +286,18 @@ function xRange(hours, now) {
 
 function xMs(p) { return p.x instanceof Date ? p.x.getTime() : new Date(p.x).getTime(); }
 
-// A gap is a step longer than 3x the normal sampling interval (the median
-// step, so downsampled long ranges get a proportionally longer one).
-function gapLimit(points) {
-    if (!Array.isArray(points) || points.length < 2) return null;
-    const steps = [];
-    for (let i = 1; i < points.length; i++) steps.push(xMs(points[i]) - xMs(points[i - 1]));
-    steps.sort((a, b) => a - b);
-    const mid = Math.floor(steps.length / 2);
-    const median = steps.length % 2 ? steps[mid] : (steps[mid - 1] + steps[mid]) / 2;
-    return median > 0 ? 3 * median : null;
+// A gap is a step longer than 3x the expected sampling interval for a range of
+// `hours`: the collector's 2-min poll, or the step of a long range thinned to
+// ~2000 points by /api/history (app.HISTORY_CHART_MAX_POINTS); never below
+// 10 min. Not the series' own median: a sparse series (a new account, a limit
+// that is rarely returned) would hide its long holes behind a long median.
+const SAMPLE_INTERVAL_MS = 2 * 60000;
+const HISTORY_MAX_POINTS = 2000;
+const MIN_GAP_MS = 10 * 60000;
+function gapLimit(hours) {
+    if (!(hours > 0)) return null;
+    const step = Math.max(SAMPLE_INTERVAL_MS, hours * 3600000 / HISTORY_MAX_POINTS);
+    return Math.max(MIN_GAP_MS, 3 * step);
 }
 
 // Daily peaks: any calendar day without data breaks the line (36h leaves

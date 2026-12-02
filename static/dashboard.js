@@ -801,7 +801,7 @@ function applyTimeRange(hours) {
 
 // A series with its gaps broken (null points where readings are missing).
 function withGaps(series) {
-    return breakGaps(series, gapLimit(series));
+    return breakGaps(series, gapLimit(currentTimeRange));
 }
 
 function seriesOf(history, apiKey) {

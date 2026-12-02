@@ -76,7 +76,7 @@ def test_charts_span_the_selected_range_and_break_at_gaps(js):
     assert 'spanGaps: false' in js
     assert 'xRange(hours)' in js
     assert 'chart.options.scales.x.min = min' in js and 'chart.options.scales.x.max = max' in js
-    assert 'breakGaps(series, gapLimit(series))' in js
+    assert 'breakGaps(series, gapLimit(currentTimeRange))' in js     # expected interval, not the median
     assert 'breakGaps(dailyPeakEnvelope(session), DAILY_GAP_MS)' in js
 
 
