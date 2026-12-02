@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0a0e12">
     <title>Login - Claude Usage Dashboard</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?h={{ static_hash('style.css') }}">
 </head>
 <body class="login-page">
     <div class="login-container">
@@ -21,21 +21,34 @@
         </h1>
         <div class="login-box">
             {% if error %}
-            <div class="error-message">{{ error }}</div>
+            <div class="error-message" role="alert">{{ error }}</div>
             {% endif %}
 
-            <form method="POST" action="{{ url_for('login') }}">
+            <form method="POST" id="login-form" action="{{ url_for('login') }}">
                 <div class="form-group">
                     <label for="username">Username</label>
-                    <input type="text" id="username" name="username" required autofocus>
+                    <input type="text" id="username" name="username" value="{{ username or '' }}" required autofocus autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
                 </div>
                 <div class="form-group">
                     <label for="password">Password</label>
-                    <input type="password" id="password" name="password" required>
+                    <input type="password" id="password" name="password" required autocomplete="current-password">
                 </div>
                 <button type="submit" class="btn-login">Log in</button>
             </form>
         </div>
     </div>
+    <script>
+        var LOGIN_RETRY_MS = 10000;
+        var form = document.getElementById('login-form');
+        var b = form.querySelector('.btn-login');
+        form.addEventListener('submit', function () {
+            // Disable after the submit event so the form still posts normally.
+            setTimeout(function () { b.disabled = true; }, 0);
+            // A cancelled or stuck request never reloads the page: allow a retry.
+            setTimeout(function () { b.disabled = false; }, LOGIN_RETRY_MS);
+        });
+        // Back/forward restores the page from cache with the button still disabled.
+        window.addEventListener('pageshow', function () { b.disabled = false; });
+    </script>
 </body>
 </html>

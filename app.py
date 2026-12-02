@@ -17,6 +17,36 @@ import resetter
 from database import UsageDatabase
 
 app = Flask(__name__)
+
+
+_static_hashes = {}
+
+
+def static_hash(filename):
+    """Short content hash of a static file, for cache-busting URLs.
+
+    nginx serves /static with a 10-year max-age, so a changed file needs a new
+    URL. The login page cannot use ?v=<version> (it must not reveal the version),
+    so it uses this hash; it is cached per file modification time.
+    """
+    import hashlib
+    path = os.path.join(app.static_folder, filename)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return ''
+    cached = _static_hashes.get(filename)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    with open(path, 'rb') as f:
+        digest = hashlib.sha256(f.read()).hexdigest()[:10]
+    _static_hashes[filename] = (mtime, digest)
+    return digest
+
+
+@app.context_processor
+def _inject_static_hash():
+    return {'static_hash': static_hash}
 app.secret_key = config.SECRET_KEY
 app.permanent_session_lifetime = timedelta(hours=config.SESSION_LIFETIME_HOURS)
 app.config.update(
@@ -394,11 +424,17 @@ def _resolve_account_id():
 def login():
     """Login page"""
     error = None
+    username = ''
+    if request.method == 'GET' and session.get('logged_in'):
+        return redirect(url_for('dashboard'))
     if request.method == 'POST':
         ip = _client_ip()
         if _login_blocked(ip):
-            return render_template('login.html',
-                                   error='Too many attempts. Try again later.'), 429
+            minutes = max(1, _LOGIN_WINDOW_SECONDS // 60)
+            return render_template(
+                'login.html',
+                error=f'Too many attempts. Try again in {minutes} minutes.',
+                username=request.form.get('username', '')), 429
         username = request.form.get('username', '')
         password = request.form.get('password', '')
         if username == config.USERNAME and check_password_hash(config.PASSWORD_HASH, password):
@@ -408,7 +444,7 @@ def login():
             return redirect(url_for('dashboard'))
         _login_fails[ip].append(time.time())
         error = 'Invalid username or password'
-    return render_template('login.html', error=error)
+    return render_template('login.html', error=error, username=username)
 
 
 @app.route('/logout')
