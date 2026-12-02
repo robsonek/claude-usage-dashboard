@@ -424,6 +424,7 @@ def test_a_tap_focuses_the_chips():
     wiring = src[i:src.index('});', i) + 3]
     assert "addEventListener('click', () => chip.focus())" in wiring
     assert "e.key === 'Escape'" in wiring and 'chip.blur()' in wiring
+@needs_node
 def test_the_rendered_page_script_parses(tmp_path):
     import subprocess
     from test_accounts_critique import NODE
