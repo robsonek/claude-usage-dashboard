@@ -183,7 +183,8 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
    and the shorter last row is centred, so no card stretches and every meter
    has the same length. The defaults only shape the loading skeleton. */
 .account-bar{--cols:3;--acc-gap:10px;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--acc-gap);margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
-.account-bar>.acc-mini{flex:none;width:calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols) - .1px)}
+/* Owner: the shorter last row stretches to the full width (cards grow from the column width). */
+.account-bar>.acc-mini{flex:1 1 calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols) - .1px);min-width:0}
 /* display:flex would defeat the hidden attribute (JS hides the bar when <=1 account) */
 .account-bar[hidden]{display:none}
 .acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;min-width:0;transition:all .15s}

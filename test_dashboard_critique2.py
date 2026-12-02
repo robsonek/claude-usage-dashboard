@@ -90,14 +90,13 @@ def test_model_card_says_no_current_limit(js):
     assert 'No per-model limit on this account' not in js
 
 
-# 3. Layout (revised by the owner: balanced rows of equal-width cards)
+# 3. Layout (revised by the owner: balanced rows; the shorter last row stretches to full width)
 def test_account_bar_balances_rows_of_equal_cards(css, js):
     bar = _rule(css, '.account-bar')
     assert 'display:flex' in bar and 'flex-wrap:wrap' in bar
-    assert 'justify-content:center' in bar                   # the shorter last row is centred
     card = _rule(css, '.account-bar>.acc-mini')
-    assert 'width:calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols)' in card
-    assert 'flex:none' in card
+    assert 'flex:1 1 calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols)' in card
+    assert 'min-width:0' in card                             # last-row cards grow to fill the row
     assert 'flex:1 1 250px' not in css                       # cards no longer stretch to fill a row
     assert "b.style.setProperty('--cols', String(cols))" in js
     # each bar is balanced on its own (owner: 5 active stay 3 + 2 even with disabled shown)
