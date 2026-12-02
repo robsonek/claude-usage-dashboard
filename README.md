@@ -301,7 +301,9 @@ Each account row on the **Accounts** page offers these actions:
   ended, so windows run back to back. Each prompt is drawn at random from a pool of 500
   (taken from [tombii/better-ccflare](https://github.com/tombii/better-ccflare), MIT) and
   is not reused for 24 hours. Transient errors (429, 529, 5xx, network) back off from
-  1 minute up to 12 hours. A rejected request (400, 401, 403, ...) or a message that was
+  1 minute up to 12 hours, and that pause applies to every account with Auto 5h on (a 403
+  pauses them all for an hour), so they never take turns hitting the same rate limit.
+  A rejected request (400, 401, 403, ...) or a message that was
   accepted but started no window switches the toggle off and shows the reason on the
   page. The manual **Start 5h** button is unchanged.
 - **Refresh session** — re-runs the authorization flow to repair an account whose token
