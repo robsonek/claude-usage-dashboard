@@ -36,6 +36,11 @@ def test_absolute_time_omits_date_today():
     assert js("L.fmtAbs(null, NOW)") == '--'
 
 
+def test_absolute_time_can_keep_the_date_today():
+    assert js("L.fmtAbs('2026-12-01T17:30:00Z', NOW, true)") == 'Tue 1 Dec, 17:30'
+    assert js("L.fmtAbs('2026-12-03T01:05:00Z', NOW, true)") == 'Thu 3 Dec, 01:05'
+
+
 def test_relative_time():
     assert js("[L.fmtRel(132), L.fmtRel(120), L.fmtRel(3.5), L.fmtRel(0.75), L.fmtRel(0.001)]") \
         == ['5d 12h', '5d', '3h 30m', '45m', '<1m']
@@ -263,6 +268,17 @@ def test_resets_cell_is_relative_with_absolute_title():
         {'text': 'reset due', 'title': 'Reset was due 11:00'}
     assert js("L.resetsCell(null, NOW, 'not started')") == {'text': 'not started', 'title': ''}
     assert js("L.resetsCell(null, NOW)") == {'text': '--', 'title': ''}
+
+
+def test_resets_at_cell_is_absolute_with_relative_title():
+    assert js("L.resetsAtCell('2026-12-06T23:00:00Z', NOW)") == \
+        {'text': 'Sun 6 Dec, 23:00', 'title': 'Resets in 5d 11h'}
+    assert js("L.resetsAtCell('2026-12-01T16:30:00Z', NOW)") == \
+        {'text': 'Tue 1 Dec, 16:30', 'title': 'Resets in 4h 30m'}     # the date even today
+    assert js("L.resetsAtCell('2026-12-01T11:00:00Z', NOW)") == \
+        {'text': 'reset due', 'title': 'Reset was due 11:00'}
+    assert js("L.resetsAtCell(null, NOW, 'not started')") == {'text': 'not started', 'title': ''}
+    assert js("L.resetsAtCell(null, NOW)") == {'text': '--', 'title': ''}
 
 
 # Decision 3 as revised by the owner: balanced rows of equal-width cards.

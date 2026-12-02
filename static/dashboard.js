@@ -4,7 +4,7 @@
 // hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
 // maxColumns, balancedColumns,
 // xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, dailyPeakEnvelope, paceFraction, resetsCell,
-// accountVerdictLine, bestNowNote, idealLine.
+// resetsAtCell, accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
 
@@ -488,8 +488,9 @@ function setStatusCard(prefix, q, p, blockedBy) {
     atReset.textContent = row.value;
     atReset.title = row.title;
     atReset.className = row.cls ? 'at-reset-' + row.cls : '';
-    // Relative like the account cards ("5d 11h"); the absolute time is the title.
-    const resets = resetsCell(q.resets_at, undefined, prefix === 'session' ? 'not started' : '--');
+    // Date and time ("Sun 6 Dec, 23:00"); the account meters show the time left,
+    // here it is the title.
+    const resets = resetsAtCell(q.resets_at, undefined, prefix === 'session' ? 'not started' : '--');
     $(prefix + '-reset').textContent = resets.text;
     $(prefix + '-reset').title = resets.title;
     setStaleBadge(prefix, q);

@@ -155,9 +155,34 @@ def test_limit_meters_have_the_even_pace_tick(page, js, css):
     assert 'overflow:hidden' not in _rule(css, '.progress-container')   # the tick overhangs the track
 
 
-def test_resets_value_is_relative_with_absolute_title(js):
+def test_disabled_accounts_bar_looks_like_the_active_one(css):
+    # The same panel as the active bar (background, padding, no frame): the only
+    # rule of its own pulls it closer to the active bar.
+    rules = re.findall(r'([^{}]*\.account-bar-off[^{}]*)\{([^}]*)\}', css)
+    assert rules
+    for _, body in rules:
+        assert body.replace(' ', '') == 'margin-top:-12px'
+
+
+def test_account_cards_do_not_animate_their_layout(css):
+    # Show disabled inserts cards while the hidden bar still has --cols: 1, then
+    # sets the real column count; `transition: all` animated that flex-basis
+    # change, so the cards visibly squeezed into their row one by one.
+    rule = _rule(css, '\n.acc-mini')                      # not '.account-bar>.acc-mini'
+    assert 'transition:all' not in rule.replace(' ', '')
+    transition = re.search(r'transition:([^;]*)', rule).group(1)
+    for prop in ('background-color', 'border-color', 'color', 'transform', 'box-shadow'):
+        assert prop in transition                            # hover and selection still ease
+    for prop in ('flex', 'width'):
+        assert not re.search(rf'(^|[\s,]){prop}', transition)
+
+
+def test_resets_value_is_absolute_on_cards_and_relative_on_accounts(js):
+    # The cards say when (date and time), the account meters how long: never both twice.
     assert "$(prefix + '-reset').title = resets.title" in js
-    assert 'resetsCell(q.resets_at' in js
+    assert 'resetsAtCell(q.resets_at' in js
+    assert 'resetsCell(q.resets_at' not in js
+    assert 'eta.textContent = resetsCell(resetsAt).text' in js
 
 
 def test_time_range_buttons_sit_in_the_history_header(page, css):
