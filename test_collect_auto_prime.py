@@ -128,3 +128,32 @@ def test_confirmation_logged_as_info(db, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert f'] auto 5h: account {a} — window started (confirmed)' in err
     assert 'WARN: auto 5h' not in err
+
+
+def test_auto_failure_on_one_account_does_not_stop_the_next(db, monkeypatch, capsys):
+    a = _add(db, 'a@x.com')
+    b = _add(db, 'b@x.com')
+    db.set_auto_prime_enabled(a, True)
+    db.set_auto_prime_enabled(b, True)
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: _sample())
+    real = auto_primer.maybe_prime
+    seen = []
+
+    def flaky(db_, account, api, run_state, **kw):
+        seen.append(account['id'])
+        if account['id'] == a:
+            raise RuntimeError('boom')
+        return real(db_, account, api, run_state, **kw)
+
+    sent = []
+    monkeypatch.setattr(auto_primer, 'maybe_prime', flaky)
+    monkeypatch.setattr(collect_all.auf, 'send_auto_primer',
+                        lambda token, prompt, model, **kw: sent.append(token) or {})
+    assert collect_all.run(db) == 0
+    assert seen == [a, b]
+    assert sent == ['AT']
+    assert db.get_auto_prime_state(b)['unconfirmed'] is True
+    assert all(acc['last_error'] is None for acc in db.list_accounts())
+    assert db.get_auto_prime_state(a)['last_error'] is None
+    assert db.get_auto_prime_state(b)['last_error'] is None
+    assert f'WARN: auto 5h for account {a} failed: RuntimeError: boom' in capsys.readouterr().err
