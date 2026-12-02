@@ -279,7 +279,7 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-type{font-family:var(--mono);font-size:.66rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-border);padding:3px 9px;border-radius:6px}
 .acc-error{font-family:var(--mono);font-size:.7rem;color:var(--warn);cursor:help;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:34ch}
 .acc-age{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;color:var(--label);border:1px solid var(--border);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap}
-.acc-age.warn{color:var(--warn);border-color:rgba(251,191,36,.35)}
+.acc-age.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
 .acc-age:focus-visible{outline:1px solid currentColor;outline-offset:2px}
 .acc-reauth{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;text-transform:uppercase;color:var(--crit);background:rgba(244,63,94,.1);border:1px solid rgba(244,63,94,.4);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap}
 .acc-empty{color:var(--label);font-family:var(--mono);font-size:.8rem;padding:14px 0}
@@ -396,7 +396,7 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 /* Same width on and off: room for "Auto 5h: off" (12 mono chars) + padding + border. */
 .acc-actions button.auto-toggle{min-width:calc(12ch + 24px);box-sizing:border-box}
 /* Shown only when Auto 5h needs attention; same chip shape as .acc-age.warn. */
-.acc-auto{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;color:var(--warn);border:1px solid rgba(251,191,36,.35);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34ch}
+.acc-auto{font-family:var(--mono);font-size:.66rem;letter-spacing:.05em;color:var(--warn);border:1px solid var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent);padding:3px 9px;border-radius:6px;cursor:help;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34ch}
 /* The reason can be long (e.g. the 401 recovery step): show it in full on hover or keyboard focus. */
 .acc-auto:hover,.acc-auto:focus{white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .acc-auto:focus-visible{outline:1px solid var(--warn);outline-offset:2px}

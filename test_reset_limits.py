@@ -687,7 +687,7 @@ def _read(rel):
 def test_reset_limit_button_present():
     html = _read('templates/accounts.html')
     assert 'resetLimit({{ a.id }})' in html
-    assert '>Limit resets<' in html
+    assert '>Limit resets…<' in html
 
 
 def test_reset_limit_js_handler_checks_status_first():

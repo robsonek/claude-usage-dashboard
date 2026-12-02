@@ -159,7 +159,7 @@ def _row_buttons(p, row_id, container):
 
 def test_active_row_shows_the_four_actions_in_a_fixed_order():
     _, p = _render()
-    assert _row_buttons(p, 1, 'acc-actions') == ['Start 5h', 'Auto 5h: off', 'Limit resets',
+    assert _row_buttons(p, 1, 'acc-actions') == ['Start 5h…', 'Auto 5h: off', 'Limit resets…',
                                                   'Refresh session']
     assert _row_buttons(p, 3, 'acc-actions') == _row_buttons(p, 1, 'acc-actions')
 
@@ -171,8 +171,8 @@ def test_disabled_row_shows_refresh_session_and_enable():
 
 def test_menu_holds_disable_rename_delete_with_delete_last():
     _, p = _render()
-    assert _row_buttons(p, 1, 'acc-menu') == ['Disable', 'Rename', 'Delete']
-    assert _row_buttons(p, 2, 'acc-menu') == ['Rename', 'Delete']
+    assert _row_buttons(p, 1, 'acc-menu') == ['Disable', 'Rename…', 'Delete…']
+    assert _row_buttons(p, 2, 'acc-menu') == ['Rename…', 'Delete…']
     for row in ('1', '2', '3'):
         items = [b for b in p.buttons if _row_of(b) == row and _within(b, 'acc-menu')]
         assert 'danger' in _cls(items[-1])
@@ -186,7 +186,7 @@ def test_no_disable_rename_or_delete_button_outside_the_menu():
     _, p = _render()
     for b in p.buttons:
         if _row_of(b) and not _within(b, 'acc-menu'):
-            assert _text(b) not in ('Disable', 'Rename', 'Delete'), _text(b)
+            assert _text(b).rstrip('…') not in ('Disable', 'Rename', 'Delete'), _text(b)
 
 
 def test_menu_button_is_an_accessible_menu_button():
@@ -546,3 +546,22 @@ def test_op_routes_answer_with_ok_json(tmp_path, monkeypatch):
         assert r.status_code == 200 and r.get_json() == {'ok': True}
     finally:
         db.close()
+
+
+# ---- minor: --warn token, "…" on buttons that open a dialog ----
+
+def test_warn_chips_use_the_warn_token():
+    css = _read('static/style.css')
+    assert 'rgba(251,191,36' not in css
+    assert 'border-color:color-mix(in srgb,var(--warn) 35%,transparent)' in _rule(css, '.acc-age.warn')
+    assert 'border-color:color-mix(in srgb,var(--warn) 35%,transparent)' in _rule(css, '.acc-auto')
+
+
+def test_only_buttons_that_open_a_dialog_end_with_an_ellipsis():
+    _, p = _render()
+    labels = {_text(b) for b in p.buttons if _row_of(b)}
+    assert {l for l in labels if l.endswith('…')} == {'Start 5h…', 'Limit resets…', 'Rename…', 'Delete…'}
+    # Commit buttons inside the dialogs keep their plain verbs.
+    src = _read('templates/accounts.html')
+    assert "confirmLabel: 'Start 5h', cancelLabel: 'Cancel'" in src
+    assert "confirmLabel: 'Delete', cancelLabel: 'Cancel'" in src
