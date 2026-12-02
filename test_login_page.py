@@ -70,3 +70,17 @@ def test_submit_disables_button_script():
     html = _read('templates', 'login.html')
     assert 'addEventListener(\'submit\'' in html or 'addEventListener("submit"' in html
     assert '.disabled = true' in html or '.disabled=true' in html
+
+
+def test_login_stylesheet_is_cache_busted_by_content_hash_not_version():
+    """nginx caches /static for 10 years; the login page must not reveal the version,
+    so it busts the cache with a hash of style.css's content instead."""
+    import hashlib, os, re
+    import app as app_module
+    base = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(base, 'static/style.css'), 'rb') as f:
+        expected = hashlib.sha256(f.read()).hexdigest()[:10]
+    c = app_module.app.test_client()
+    html = c.get('/login').get_data(as_text=True)
+    assert f"style.css?h={expected}" in html
+    assert not re.search(r'v\d+\.\d+\.\d+', html)
