@@ -798,7 +798,14 @@ function closeMenus() {
 }
 function wireMenu(btn) {
     const menu = menuOf(btn);
+    // A mouse press moves focus from an item onto this button before the click
+    // fires; remember it so focusout leaves the toggle to the click handler.
+    let pressing = false;
+    btn.addEventListener('pointerdown', () => { pressing = true; });
+    btn.addEventListener('pointerleave', () => { pressing = false; });
+    btn.addEventListener('pointercancel', () => { pressing = false; });
     btn.addEventListener('click', () => {
+        pressing = false;
         if (btn.getAttribute('aria-expanded') === 'true') closeMenu(btn, true);
         else openMenu(btn);
     });
@@ -820,7 +827,9 @@ function wireMenu(btn) {
     // focus a clicked button) is left to the click handlers, or the item's click
     // would be lost.
     menu.addEventListener('focusout', e => {
-        if (e.relatedTarget && !menu.contains(e.relatedTarget)) closeMenu(btn, false);
+        if (!e.relatedTarget || menu.contains(e.relatedTarget)) return;
+        if (e.relatedTarget === btn && pressing) return;   // a click on "⋯" toggles it
+        closeMenu(btn, false);
     });
     menu.addEventListener('click', e => {
         const item = e.target.closest('[role="menuitem"]');

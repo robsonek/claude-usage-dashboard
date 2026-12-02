@@ -578,6 +578,21 @@ def test_row_menu_closes_when_focus_leaves_its_items_even_to_its_button():
                             'templates/accounts.html'), encoding='utf-8').read()
     handler = src[src.index("menu.addEventListener('focusout'"):]
     handler = handler[:handler.index('});') + 3]
-    assert '!menu.contains(e.relatedTarget)' in handler
+    assert 'menu.contains(e.relatedTarget)) return' in handler
     assert 'btn.parentElement.contains' not in handler
     assert 'preventDefault' not in handler
+
+
+def test_row_menu_second_click_on_its_button_closes_it():
+    """Greptile on PR #5: mouse-down moves focus from an item to the "⋯" button
+    before the click, so focusout closed the menu and the click reopened it.
+    A press on the button must leave the toggle to the click handler, while
+    Shift+Tab onto the button (no press) still closes the menu."""
+    import os
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'templates/accounts.html'), encoding='utf-8').read()
+    wire = src[src.index('function wireMenu(btn)'):]
+    wire = wire[:wire.index("document.querySelectorAll('.acc-more-btn').forEach(wireMenu);")]
+    assert "btn.addEventListener('pointerdown'" in wire
+    assert 'e.relatedTarget === btn && pressing' in wire
+    assert 'menu.contains(e.relatedTarget)) return' in wire
