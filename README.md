@@ -296,6 +296,16 @@ Each account row on the **Accounts** page offers these actions:
   expires first is used. Picking a row opens a confirmation that shows how much of each
   affected limit is used right now; nothing is spent until you confirm, and a spent
   reset cannot be taken back. If the account reports no usable reset, nothing is sent.
+- **Auto 5h** (v1.13.0+) — a per-account toggle, off by default. When on, the collector
+  (every 2 minutes) sends one short prompt as soon as the account's 5-hour window has
+  ended, so windows run back to back. Each prompt is drawn at random from a pool of 500
+  (taken from [tombii/better-ccflare](https://github.com/tombii/better-ccflare), MIT) and
+  is not reused for 24 hours. Transient errors (429, 529, 5xx, network) back off from
+  1 minute up to 12 hours, and that pause applies to every account with Auto 5h on (a 403
+  pauses them all for an hour), so they never take turns hitting the same rate limit.
+  A rejected request (400, 401, 403, ...) or a message that was
+  accepted but started no window switches the toggle off and shows the reason on the
+  page. The manual **Start 5h** button is unchanged.
 - **Refresh session** — re-runs the authorization flow to repair an account whose token
   was revoked (e.g. logout or CLI reinstall). It matches by e-mail, so history is kept.
 - **Enable / Disable** — pause or resume polling for an account without deleting its
@@ -306,6 +316,11 @@ Each account row on the **Accounts** page offers these actions:
 > `User-Agent`; the app already sends the value that works. If a code exchange
 > returns 403/429, wait a few minutes and retry — repeated failed attempts extend
 > a per-IP cooldown.
+
+> **Auto 5h and your account.** Sending messages automatically from a subscription
+> account may go against Anthropic's terms, and accounts have been banned for scripted
+> traffic. The varied prompts lower that risk but do not remove it — turn Auto 5h on only
+> for accounts where you accept it.
 
 > **Limit resets and rate limiting.** Anthropic rate-limits the reset status read per
 > account: around ten reads within a quarter of an hour were enough to get one account

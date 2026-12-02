@@ -12,9 +12,11 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
+from typing import Dict, Optional, Tuple
 
 import account_session
 import api_usage_fetcher as auf
+import auto_primer
 import config
 from database import UsageDatabase, REAUTH_FAILURE_THRESHOLD
 
@@ -64,7 +66,8 @@ def _capture_daily_raw(api, account_id):
         _log(f'WARN: raw capture failed for account {account_id}: {e}')
 
 
-def _poll_one(db, account) -> bool:
+def _poll_one(db, account,
+              fresh: Optional[Dict[int, Tuple[dict, dict]]] = None) -> bool:
     """Refresh-if-needed, fetch usage, insert snapshot. Returns True on success.
 
     Refresh + retry-once-on-401 is handled by account_session.call_with_401_retry.
@@ -77,6 +80,8 @@ def _poll_one(db, account) -> bool:
         db.insert_snapshot(snapshot)
         _write_backup(snapshot, acc_id)
         db.record_account_poll(acc_id, error=None)
+        if fresh is not None:
+            fresh[acc_id] = (account, api)
         return True
     except Exception as e:
         _log(f'WARN: account {acc_id} ({account.get("email")}) failed: {e}')
@@ -92,15 +97,37 @@ def _poll_one(db, account) -> bool:
         return False
 
 
+_AUTO_WARN_KINDS = ('soft_error', 'disabled', 'unconfirmed_disabled', 'pool_empty')
+
+
+def _run_auto_prime(db, polled: Dict[int, Tuple[dict, dict]]) -> None:
+    """Phase 2: let Auto 5h start windows for accounts polled OK in this run.
+
+    Never raises and never touches poll results: a failure here is only logged.
+    """
+    run_state = auto_primer.RunState()
+    for acc_id in sorted(polled):
+        account, api = polled[acc_id]
+        try:
+            outcome = auto_primer.maybe_prime(db, account, api, run_state)
+            if outcome.message:
+                prefix = 'WARN: ' if outcome.kind in _AUTO_WARN_KINDS else ''
+                _log(f'{prefix}{outcome.message}')
+        except Exception as e:
+            _log(f'WARN: auto 5h for account {acc_id} failed: {type(e).__name__}: {e}')
+
+
 def run(db) -> int:
     accounts = db.get_pollable_accounts()
     if not accounts:
         _log('no active accounts to poll')
         return 1
     failures = 0
+    polled: Dict[int, Tuple[dict, dict]] = {}
     for account in accounts:
-        if not _poll_one(db, account):
+        if not _poll_one(db, account, fresh=polled):
             failures += 1
+    _run_auto_prime(db, polled)
     return 2 if failures else 0
 
 

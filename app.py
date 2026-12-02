@@ -415,13 +415,45 @@ def _accounts_with_grant_age(db):
     return accounts
 
 
+def _auto_status(auto, global_hold, now):
+    """Which Auto 5h status line an account with Auto 5h on shows.
+
+    Returns {'kind', 'at', 'detail'}. Kinds, first match wins: 'hold' (own
+    back-off hold not over), 'global' (the hold shared by all accounts not
+    over), 'retrying' (own hold over, last try failed), 'last_start', 'on'.
+    global_hold is (until, reason) or None.
+    """
+    hold = auto['hold_until']
+    if hold is not None and hold > now:
+        return {'kind': 'hold', 'at': hold, 'detail': auto['last_error']}
+    if global_hold is not None and global_hold[0] > now:
+        return {'kind': 'global', 'at': global_hold[0], 'detail': global_hold[1]}
+    if auto['soft_streak'] > 0 and auto['last_error']:
+        return {'kind': 'retrying', 'at': None, 'detail': auto['last_error']}
+    if auto['last_ok_at'] is not None:
+        return {'kind': 'last_start', 'at': auto['last_ok_at'], 'detail': None}
+    return {'kind': 'on', 'at': None, 'detail': None}
+
+
 @app.route('/accounts')
 @login_required
 def accounts_page():
     """Account management UI."""
+    db = get_db()
+    accounts = _accounts_with_grant_age(db)
+    states = db.get_auto_prime_states()
+    now = datetime.now(timezone.utc)
+    global_hold = db.get_auto_prime_global_hold()
+    if global_hold is not None and global_hold[0] <= now:
+        global_hold = None
+    for acc in accounts:
+        acc['auto'] = states.get(acc['id'])
+        if acc['auto'] and acc['auto']['enabled']:
+            acc['auto_status'] = _auto_status(acc['auto'], global_hold, now)
     return render_template('accounts.html', version=config.VERSION,
-                           accounts=_accounts_with_grant_age(get_db()),
-                           grant_warn_days=GRANT_AGE_WARN_DAYS)
+                           accounts=accounts,
+                           grant_warn_days=GRANT_AGE_WARN_DAYS,
+                           global_hold=global_hold)
 
 
 @app.route('/api/accounts')
@@ -576,6 +608,11 @@ def accounts_op(account_id, op):
                         'result': result['result'],
                         'next_available_at': result['next_available_at'],
                         'cleared': result.get('cleared', [])})
+    elif op == 'auto_prime':
+        enabled = request.form.get('enabled') == '1'
+        if not db.set_auto_prime_enabled(account_id, enabled):
+            return jsonify({'error': 'No such account.'}), 404
+        return jsonify({'ok': True, 'enabled': enabled})
     else:
         return jsonify({'error': 'unknown op'}), 400
     return jsonify({'ok': True})
