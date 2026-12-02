@@ -1,0 +1,117 @@
+"""Tests for the Auto 5h second phase of collect_all.run (offline)."""
+import pytest
+from cryptography.fernet import Fernet
+
+import auto_primer
+import collect_all
+import config
+import crypto_util
+from database import UsageDatabase
+
+FAR = 9_999_999_999_999
+PAST = "2020-01-01T00:00:00+00:00"
+FUTURE = "2999-01-01T00:00:00+00:00"
+
+
+def _sample(five_reset=PAST):
+    return {
+        "five_hour": {"utilization": 0.0, "resets_at": five_reset},
+        "seven_day": {"utilization": 10.0, "resets_at": FUTURE},
+    }
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
+    crypto_util._reset_cache()
+    monkeypatch.setattr(collect_all, 'DATA_DIR', str(tmp_path / 'data'))
+    d = UsageDatabase(str(tmp_path / 'c.db'))
+    yield d
+    d.close()
+
+
+def _add(db, email, expires_at=FAR):
+    return db.add_or_update_account(
+        label=email, email=email, account_type='max',
+        access_token='AT', refresh_token='RT', expires_at=expires_at)
+
+
+def test_auto_phase_sends_after_all_polls(db, monkeypatch):
+    a = _add(db, 'a@x.com')
+    b = _add(db, 'b@x.com')
+    db.set_auto_prime_enabled(a, True)
+    db.set_auto_prime_enabled(b, True)
+    events = []
+
+    def usage(token):
+        events.append('usage')
+        return _sample()
+
+    def send(token, prompt, model, **kw):
+        events.append('send')
+        return {}
+
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', usage)
+    monkeypatch.setattr(collect_all.auf, 'send_auto_primer', send)
+    assert collect_all.run(db) == 0
+    assert events == ['usage', 'usage', 'send', 'send']
+
+
+def test_auto_exception_does_not_change_exit_code_or_last_error(db, monkeypatch, capsys):
+    _add(db, 'a@x.com')
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: _sample())
+
+    def boom(*a, **kw):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(auto_primer, 'maybe_prime', boom)
+    assert collect_all.run(db) == 0
+    assert db.list_accounts()[0]['last_error'] is None
+    assert 'WARN: auto 5h for account' in capsys.readouterr().err
+
+
+def test_failed_poll_skips_auto_for_that_account(db, monkeypatch):
+    a = _add(db, 'a@x.com')
+    b = _add(db, 'b@x.com')
+
+    def usage(token):
+        if not usage.n:
+            usage.n = 1
+            raise collect_all.auf.UsageApiError('nope', status=500)
+        return _sample()
+    usage.n = 0
+
+    seen = []
+
+    def fake(db_, account, api, run_state, **kw):
+        seen.append(account['id'])
+        return auto_primer.Outcome('off')
+
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', usage)
+    monkeypatch.setattr(auto_primer, 'maybe_prime', fake)
+    assert collect_all.run(db) == 2
+    assert seen == [b]
+
+
+def test_auto_uses_refreshed_token(db, monkeypatch):
+    a = _add(db, 'a@x.com', expires_at=0)
+    db.set_auto_prime_enabled(a, True)
+    monkeypatch.setattr(collect_all.auf, 'refresh_access_token',
+                        lambda rt, now_ms=None: {'access_token': 'AT2',
+                                                 'refresh_token': 'RT2', 'expires_at': FAR})
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: _sample())
+    tokens = []
+    monkeypatch.setattr(collect_all.auf, 'send_auto_primer',
+                        lambda token, prompt, model, **kw: tokens.append(token) or {})
+    assert collect_all.run(db) == 0
+    assert tokens == ['AT2']
+
+
+def test_auto_off_by_default_sends_nothing(db, monkeypatch):
+    _add(db, 'a@x.com')
+    sent = []
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: _sample())
+    monkeypatch.setattr(collect_all.auf, 'send_auto_primer',
+                        lambda *a, **kw: sent.append(1) or {})
+    assert collect_all.run(db) == 0
+    assert sent == []
