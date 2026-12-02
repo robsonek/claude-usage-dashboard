@@ -515,3 +515,56 @@ def send_haiku_primer(access_token: str, model: Optional[str] = None) -> Dict[st
             status=e.code) from e
     except Exception as e:
         raise UsageApiError(f'primer request failed: {type(e).__name__}: {e}') from e
+
+
+AUTO_PRIMER_MAX_TOKENS = 10
+
+# Header set of a Claude Code CLI /v1/messages request (modelled on better-ccflare's
+# auto-refresh). Authorization is added per call by send_auto_primer.
+AUTO_PRIMER_HEADERS: Dict[str, str] = {
+    'accept': 'application/json',
+    'accept-language': '*',
+    'anthropic-beta': 'oauth-2025-04-20,fine-grained-tool-streaming-2025-05-14',
+    'anthropic-dangerous-direct-browser-access': 'true',
+    'anthropic-version': '2023-06-01',
+    'content-type': 'application/json',
+    'sec-fetch-mode': 'cors',
+    'user-agent': CLI_SURFACE_UA,
+    'x-app': 'cli',
+    'x-stainless-arch': 'x64',
+    'x-stainless-helper-method': 'stream',
+    'x-stainless-lang': 'js',
+    'x-stainless-os': 'Linux',
+    'x-stainless-package-version': '0.60.0',
+    'x-stainless-retry-count': '0',
+    'x-stainless-runtime': 'node',
+    'x-stainless-runtime-version': 'v24.9.0',
+    'x-stainless-timeout': '600',
+}
+
+
+def send_auto_primer(access_token: str, prompt: str, model: str,
+                     timeout: float = HTTP_TIMEOUT) -> Dict[str, Any]:
+    """POST one short prompt shaped like a Claude Code CLI request (auto 5h start).
+
+    Raises UsageApiError(status=...) on failure. Error messages never contain the
+    prompt, the request/response body or the token.
+    """
+    body = json.dumps({
+        'model': model,
+        'max_tokens': AUTO_PRIMER_MAX_TOKENS,
+        'system': PRIMER_SYSTEM,
+        'messages': [{'role': 'user', 'content': prompt}],
+    }).encode()
+    headers = dict(AUTO_PRIMER_HEADERS)
+    headers['Authorization'] = f'Bearer {access_token}'
+    req = urllib.request.Request(MESSAGES_URL, data=body, method='POST', headers=headers)
+    try:
+        with _urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        raise UsageApiError(
+            f'auto primer request failed: HTTP {e.code}', status=e.code) from e
+    except Exception as e:
+        raise UsageApiError(
+            f'auto primer request failed: {type(e).__name__}', status=None) from e
