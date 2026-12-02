@@ -140,7 +140,7 @@ def test_account_card_verdict_is_a_dot_with_tooltip_not_a_line():
     assert "'acc-vdot '" in js                           # a coloured verdict dot instead
     assert 'btn.title = cardTooltip(a, v)' in js         # full sentence in the card tooltip
     assert 'function cardTooltip(' in js
-    assert 'best now: most headroom' in js.lower()
+    assert "' — ' + bestNowNote(a)" in js       # wording tested in test_dashboard_logic
 
 
 def test_limit_card_sentence_moves_to_tooltip_and_colour():
@@ -155,3 +155,13 @@ def test_limit_card_sentence_moves_to_tooltip_and_colour():
     assert '.status-card:not(.is-empty) .verdict{position:absolute' in css
     for cls in ('ok', 'warning', 'critical'):
         assert f'.at-reset-{cls}{{color:var(--' in css
+
+
+def test_account_load_error_reveals_the_account_section():
+    """Greptile on PR #3: with one account the section is hidden, so a failed
+    /api/accounts must reveal it or its error message is never seen."""
+    with open(os.path.join(BASE, 'static/dashboard.js'), encoding='utf-8') as f:
+        js = f.read()
+    body = js[js.index('function renderErrors()'):js.index('function anyFailed()')]
+    assert "if (failures.accounts) $('account-section').hidden = false;" in body
+    assert 'L.bestNowNote(a)' in js or 'bestNowNote(a)' in js

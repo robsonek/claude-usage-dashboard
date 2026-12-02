@@ -50,6 +50,8 @@ function showError(id, text) {
 
 function renderErrors() {
     showError('accounts-error', failures.accounts ? `Couldn't load the accounts. ${RETRY_NOTE}` : '');
+    // With a single account the section is hidden; a failed load must still be seen.
+    if (failures.accounts) $('account-section').hidden = false;
     const what = [failures.current && 'the latest reading', failures.prediction && 'the forecast']
         .filter(Boolean).join(' or ');
     showError('status-error', what ? `Couldn't load ${what}. ${RETRY_NOTE}` : '');
