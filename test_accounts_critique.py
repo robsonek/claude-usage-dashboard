@@ -69,3 +69,219 @@ def test_use_reset_confirms_name_the_account_and_focus_cancel():
     assert fn.count("confirmLabel: 'Use reset', cancelLabel: 'Cancel', defaultFocus: 'cancel'") == 2
     picker = _func(_read('templates/accounts.html'), 'chooseDialog')
     assert 'cancelBtn.focus();' in picker
+
+
+# ---- rendered page helpers ----
+
+from html.parser import HTMLParser          # noqa: E402
+
+_VOID = {'input', 'br', 'img', 'meta', 'link', 'hr', 'source', 'wbr'}
+
+
+class _Page(HTMLParser):
+    """Every element with its ancestors and its visible text. Text inside
+    .sr-only or [hidden] elements is left out, except a closed menu's items."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.buttons, self.elements = [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        node = {'tag': tag, 'attrs': dict(attrs), 'text': '', 'up': list(self.stack)}
+        self.elements.append(node)
+        if tag == 'button':
+            self.buttons.append(node)
+        if tag not in _VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.elements.append({'tag': tag, 'attrs': dict(attrs), 'text': '', 'up': list(self.stack)})
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i]['tag'] == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        if any(('hidden' in n['attrs'] and n['attrs'].get('role') != 'menu')
+               or 'sr-only' in (n['attrs'].get('class') or '').split()
+               for n in self.stack):
+            return
+        for n in self.stack:
+            n['text'] += data
+
+
+def _cls(node):
+    return (node['attrs'].get('class') or '').split()
+
+
+def _within(node, cls):
+    return any(cls in _cls(n) for n in node['up'])
+
+
+def _row_of(node):
+    for n in node['up']:
+        if 'account-row' in _cls(n):
+            return n['attrs']['data-id']
+    return None
+
+
+def _text(node):
+    return ' '.join(node['text'].split())
+
+
+ACCOUNTS = [
+    {'id': 1, 'label': 'Robert', 'email': 'r@x.com', 'account_type': 'team', 'is_active': 1,
+     'needs_reauth': False, 'last_error': None, 'grant_age_days': 3},
+    {'id': 2, 'label': 'Kasia', 'email': 'k@x.com', 'account_type': 'max', 'is_active': 0,
+     'needs_reauth': False, 'last_error': None, 'grant_age_days': 26},
+    {'id': 3, 'label': 'Ola', 'email': 'o@x.com', 'account_type': 'team', 'is_active': 1,
+     'needs_reauth': True, 'auth_failures': 3, 'last_error': 'invalid_grant', 'grant_age_days': None},
+]
+
+
+def _render(accounts=ACCOUNTS):
+    import app as app_module
+    from flask import render_template
+    with app_module.app.test_request_context('/accounts'):
+        html = render_template('accounts.html', version='x', accounts=accounts)
+    p = _Page()
+    p.feed(html)
+    return html, p
+
+
+def _row_buttons(p, row_id, container):
+    return [_text(b) for b in p.buttons if _row_of(b) == str(row_id) and _within(b, container)]
+
+
+# ---- 2 + 3. Grouping: four visible actions, the rest in a per-row menu ----
+
+def test_active_row_shows_the_four_actions_in_a_fixed_order():
+    _, p = _render()
+    assert _row_buttons(p, 1, 'acc-actions') == ['Start 5h', 'Auto 5h: off', 'Limit resets',
+                                                  'Refresh session']
+    assert _row_buttons(p, 3, 'acc-actions') == _row_buttons(p, 1, 'acc-actions')
+
+
+def test_disabled_row_shows_refresh_session_and_enable():
+    _, p = _render()
+    assert _row_buttons(p, 2, 'acc-actions') == ['Refresh session', 'Enable']
+
+
+def test_menu_holds_disable_rename_delete_with_delete_last():
+    _, p = _render()
+    assert _row_buttons(p, 1, 'acc-menu') == ['Disable', 'Rename', 'Delete']
+    assert _row_buttons(p, 2, 'acc-menu') == ['Rename', 'Delete']
+    for row in ('1', '2', '3'):
+        items = [b for b in p.buttons if _row_of(b) == row and _within(b, 'acc-menu')]
+        assert 'danger' in _cls(items[-1])
+        for b in items:
+            assert b['attrs'].get('role') == 'menuitem'
+            assert b['attrs'].get('tabindex') == '-1'
+            assert b['attrs'].get('type') == 'button'
+
+
+def test_no_disable_rename_or_delete_button_outside_the_menu():
+    _, p = _render()
+    for b in p.buttons:
+        if _row_of(b) and not _within(b, 'acc-menu'):
+            assert _text(b) not in ('Disable', 'Rename', 'Delete'), _text(b)
+
+
+def test_menu_button_is_an_accessible_menu_button():
+    html, p = _render()
+    for row in ('1', '2', '3'):
+        btns = [b for b in p.buttons if _row_of(b) == row and 'acc-more-btn' in _cls(b)]
+        assert len(btns) == 1
+        a = btns[0]['attrs']
+        assert a['type'] == 'button'
+        assert a['aria-haspopup'] == 'menu'
+        assert a['aria-expanded'] == 'false'
+        assert a['aria-controls'] == f'acc-menu-{row}'
+        assert a['aria-label'] == 'More actions'
+        menu = [e for e in p.elements if e['attrs'].get('id') == f'acc-menu-{row}']
+        assert len(menu) == 1
+        assert menu[0]['attrs'].get('role') == 'menu'
+        assert 'hidden' in menu[0]['attrs']
+        assert _within(menu[0], 'acc-more')
+    # The menu sits after the visible actions, last in the row (desktop order = tab order).
+    row = html[html.index('data-id="1"'):html.index('data-id="2"')]
+    assert row.index('class="acc-actions"') < row.index('class="acc-more"')
+
+
+def test_menu_script_opens_closes_and_returns_focus():
+    src = _read('templates/accounts.html')
+    open_fn, close_fn = _func(src, 'openMenu'), _func(src, 'closeMenu')
+    assert "setAttribute('aria-expanded', 'true')" in open_fn
+    assert 'menu.hidden = false' in open_fn
+    assert "setAttribute('aria-expanded', 'false')" in close_fn
+    assert 'if (returnFocus) btn.focus();' in close_fn
+    wire = _func(src, 'wireMenu')
+    assert "e.key === 'Escape'" in wire and 'closeMenu(btn, true)' in wire
+    for key in ('ArrowDown', 'ArrowUp', 'Home', 'End'):
+        assert f"'{key}'" in wire
+    # Picking an item closes the menu first, so a dialog returns focus to the button.
+    pick = wire[wire.index("menu.addEventListener('click'"):]
+    assert pick.index('closeMenu(btn, true)') < pick.index('runMenuAction(')
+    # A click anywhere else closes an open menu.
+    assert "document.addEventListener('click'" in src
+    assert "closest('.acc-more')" in src
+
+
+def test_menu_actions_keep_their_safeguards():
+    fn = _func(_read('templates/accounts.html'), 'runMenuAction')
+    assert 'delAcc(id)' in fn                 # Delete still goes through its confirm dialog
+    assert 'renameAcc(id)' in fn
+    assert "op(id, action)" in fn
+
+
+def _rule(css, selector):
+    m = re.search(r'(?:^|[}\s])' + re.escape(selector) + r'\{([^}]*)\}', css)
+    assert m, selector
+    return m.group(1)
+
+
+def test_delete_is_rose_at_rest_with_a_rose_hover_fill():
+    css = _read('static/style.css')
+    assert 'color:var(--crit)' in _rule(css, '.acc-menu button.danger')
+    hover = _rule(css, '.acc-menu button.danger:hover,.acc-menu button.danger:focus-visible')
+    assert 'background:rgba(244,63,94,.12)' in hover
+
+
+def test_menu_floats_and_hides():
+    css = _read('static/style.css')
+    menu = _rule(css, '.acc-menu')
+    assert 'position:absolute' in menu and 'box-shadow:0 4px 16px rgba(0,0,0,.4)' in menu
+    assert 'display:none' in _rule(css, '.acc-menu[hidden]')
+    assert 'position:relative' in _rule(css, '.acc-more')
+
+
+def _phone_block(css, first_rule):
+    start = css.index('@media(max-width:600px){\n  ' + first_rule)
+    depth, i = 0, css.index('{', start)
+    while True:
+        if css[i] == '{':
+            depth += 1
+        elif css[i] == '}':
+            depth -= 1
+            if depth == 0:
+                return css[start:i + 1]
+        i += 1
+
+
+def test_phone_row_puts_more_top_right_and_actions_in_one_row():
+    css = _read('static/style.css')
+    phone = _phone_block(css, '/* Fixed grid')
+    assert 'grid-template-columns:auto minmax(0,1fr) auto auto' in _rule(phone, '.account-row')
+    more = _rule(phone, '.acc-more')
+    assert 'grid-row:1' in more and 'grid-column:4' in more
+    assert 'grid-template-columns:repeat(4,minmax(0,1fr))' in _rule(phone, '.acc-actions')
+    # Disabled rows: Refresh session and Enable share the row half and half.
+    assert 'grid-column:span 2' in _rule(phone, '.account-row.is-off .acc-actions button')
+
+
+def test_disabled_rows_carry_is_off():
+    html, _ = _render()
+    assert '<div class="account-row is-off" data-id="2">' in html
+    assert '<div class="account-row" data-id="1">' in html

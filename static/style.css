@@ -285,7 +285,19 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-actions{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap}
 .acc-actions button{font-family:var(--mono);font-size:.72rem;padding:5px 11px;border-radius:6px;border:1px solid var(--border);background:rgba(255,255,255,.045);color:var(--mid);cursor:pointer;transition:all .15s}
 .acc-actions button:hover{border-color:var(--accent-border);color:var(--accent)}
-.acc-actions button.danger:hover{border-color:rgba(244,63,94,.4);color:var(--crit)}
+/* Per-row "More actions" menu (Disable, Rename, Delete), last in the row */
+.acc-more{position:relative;flex:none;margin-left:-7px}
+.acc-more-btn{display:inline-flex;align-items:center;justify-content:center;padding:5px 9px;border-radius:6px;border:1px solid var(--border);background:rgba(255,255,255,.045);color:var(--mid);cursor:pointer;transition:all .15s}
+.acc-more-btn svg{width:14px;height:14px;fill:currentColor}
+.acc-more-btn:hover,.acc-more-btn[aria-expanded="true"]{border-color:var(--accent-border);color:var(--accent)}
+.acc-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:160px;display:flex;flex-direction:column;gap:2px;padding:5px;background:var(--panel);border:1px solid var(--border);border-radius:9px;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+.acc-menu[hidden]{display:none}
+.acc-menu button{font-family:var(--mono);font-size:.72rem;text-align:left;white-space:nowrap;padding:8px 11px;border-radius:6px;border:0;background:none;color:var(--mid);cursor:pointer;transition:all .15s}
+.acc-menu button:hover,.acc-menu button:focus-visible{background:rgba(255,255,255,.045);color:var(--accent)}
+.acc-menu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* Delete: rose at rest (DESIGN.md danger), a faint rose fill on hover/focus */
+.acc-menu button.danger{color:var(--crit)}
+.acc-menu button.danger:hover,.acc-menu button.danger:focus-visible{background:rgba(244,63,94,.12);color:var(--crit)}
 
 /* Add-account flow */
 /* Add account — guided step cards (matches the card-on-bg aesthetic used across the app) */
@@ -310,15 +322,19 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .add-form button{align-self:stretch}
 
 @media(max-width:600px){
-  /* Fixed grid instead of flex-wrap: dot | label+email | type badge, then the
-     error line (if any), then the action buttons in a 2-col grid. Flex-wrap
-     dropped badges/buttons in arbitrary order on narrow screens. */
-  .account-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px 10px;align-items:center}
+  /* Fixed grid instead of flex-wrap: dot | label+email | type badge | menu
+     button, then the chips (if any), then the action buttons in one row of
+     four equal tiles (labels may wrap to two lines). Flex-wrap dropped
+     badges/buttons in arbitrary order on narrow screens. */
+  .account-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px 10px;align-items:center}
   .acc-type{justify-self:end}
+  .acc-more{grid-row:1;grid-column:4;margin-left:0}
   .acc-age,.acc-reauth{grid-column:2/-1;justify-self:start}
   .acc-error{grid-column:2/-1;max-width:100%}
-  .acc-actions{grid-column:1/-1;margin-left:0;display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-  .acc-actions button{padding:9px 6px}
+  .acc-actions{grid-column:1/-1;margin-left:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .acc-actions button{padding:4px 5px;line-height:1.2;white-space:normal}
+  /* Disabled rows: Refresh session and Enable share the row half and half */
+  .account-row.is-off .acc-actions button{grid-column:span 2}
   /* Add account: stack the code/label fields and the button full-width.
      Reset the desktop flex-basis — in a column it would inflate input height. */
   .add-form{flex-direction:column;align-items:stretch}
@@ -385,6 +401,8 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-auto:focus-visible{outline:1px solid var(--warn);outline-offset:2px}
 @media(max-width:600px){
   .acc-auto{grid-column:2/-1;justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  /* One of four equal tiles on a phone: the fixed width would overlap its neighbour */
+  .acc-actions button.auto-toggle{min-width:0}
 }
 
 /* Grant-age chip on the same line as the account name. */
