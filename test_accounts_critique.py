@@ -171,7 +171,7 @@ def test_disabled_row_shows_refresh_session_and_enable():
 
 def test_menu_holds_disable_rename_delete_with_delete_last():
     _, p = _render()
-    assert _row_buttons(p, 1, 'acc-menu') == ['Disable', 'Rename…', 'Delete…']
+    assert _row_buttons(p, 1, 'acc-menu') == ['Rename…', 'Disable', 'Delete…']
     assert _row_buttons(p, 2, 'acc-menu') == ['Rename…', 'Delete…']
     for row in ('1', '2', '3'):
         items = [b for b in p.buttons if _row_of(b) == row and _within(b, 'acc-menu')]

@@ -608,3 +608,20 @@ def test_the_rendered_page_script_parses(tmp_path):
     f.write_text(script, encoding='utf-8')
     r = subprocess.run([NODE, '--check', str(f)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+# ---- 4. Safe defaults: Auto 5h confirm starts on Cancel; menu order ----
+
+def test_turning_on_auto_5h_starts_on_cancel():
+    fn = _func(_read(PAGE), 'toggleAuto')
+    assert "title: 'Turn on Auto 5h?'" in fn
+    assert "confirmLabel: 'Turn on', cancelLabel: 'Cancel', defaultFocus: 'cancel'" in fn
+
+
+def test_row_menu_reads_rename_disable_delete():
+    _, p = _render()
+    assert _row_buttons(p, 1, 'acc-menu') == ['Rename…', 'Disable', 'Delete…']
+    assert _row_buttons(p, 3, 'acc-menu') == ['Rename…', 'Disable', 'Delete…']
+    # A disabled row keeps Enable as a visible button; its menu is Rename, Delete.
+    assert _row_buttons(p, 2, 'acc-menu') == ['Rename…', 'Delete…']
+    assert 'Enable' in _row_buttons(p, 2, 'acc-actions')

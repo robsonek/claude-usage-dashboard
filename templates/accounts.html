@@ -104,10 +104,12 @@
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>
                 </button>
                 <div class="acc-menu" id="acc-menu-{{ a.id }}" role="menu" aria-labelledby="acc-more-{{ a.id }} acc-name-{{ a.id }}" hidden>
+                    {#- Rename first: the harmless item is the one Enter on the
+                        "⋯" button lands on; Disable (no confirm) next, Delete last. -#}
+                    <button type="button" role="menuitem" tabindex="-1" data-action="rename" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Rename…</button>
                     {% if a.is_active %}
                     <button type="button" role="menuitem" tabindex="-1" data-action="disable" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Disable</button>
                     {% endif %}
-                    <button type="button" role="menuitem" tabindex="-1" data-action="rename" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Rename…</button>
                     <button type="button" role="menuitem" tabindex="-1" class="danger" data-action="delete" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Delete…</button>
                 </div>
             </div>
@@ -794,7 +796,7 @@ async function renameAcc(id) {
 document.querySelectorAll('.reauth').forEach(btn => {
     btn.addEventListener('click', () => reauth(btn.dataset.email, btn.dataset.label));
 });
-// --- Per-row "More actions" menus (Disable, Rename, Delete): the menu button
+// --- Per-row "More actions" menus (Rename, Disable, Delete): the menu button
 // pattern. Items are read via data-action/data-id (never inlined into JS); the
 // current label is read from the row, so a label can't break out of a handler.
 function runMenuAction(action, id) {
@@ -876,7 +878,7 @@ async function toggleAuto(btn) {
         const ok = await confirmDialog({
             title: 'Turn on Auto 5h?',
             body: 'Whenever this account\'s 5-hour window ends, the collector sends one short, randomly drawn prompt to start the next one. Automated use of a subscription account may break Anthropic\'s terms.',
-            confirmLabel: 'Turn on', cancelLabel: 'Cancel'});
+            confirmLabel: 'Turn on', cancelLabel: 'Cancel', defaultFocus: 'cancel'});
         if (!ok) return;
     }
     const name = accLabel(btn.dataset.id);
