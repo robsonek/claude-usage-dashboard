@@ -862,7 +862,7 @@ def test_reset_limit_ui_stops_sending_after_a_429():
     html = _read('templates/accounts.html')
     handler = html.split('async function resetLimit(')[1].split('async function delAcc(')[0]
     assert handler.index('_resetBlockedUntil.get(id)') < handler.index('/reset_status')
-    assert handler.count('noteResetRateLimit(id, d)') == 2
+    assert handler.count('noteResetRateLimit(id, res)') == 2
     assert 'Nothing was sent.' in handler
 
 
