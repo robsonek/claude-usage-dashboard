@@ -7,8 +7,8 @@
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
 </head>
-<body>
-<div class="dashboard accounts-page">
+<body class="accounts-page">
+<div class="dashboard">
     <header>
         <h1 class="brand">
             <span class="brand-chip">
@@ -26,19 +26,20 @@
         </div>
     </header>
 
-    <p class="section-label">Connected accounts</p>
-    <section class="accounts-panel" id="accounts-list">
+    <h2 class="section-label" id="accounts-heading">Connected accounts</h2>
+    <section class="accounts-panel" id="accounts-list" aria-labelledby="accounts-heading">
         {% for a in accounts %}
-        <div class="account-row" data-id="{{ a.id }}">
+        <div class="account-row{{ ' is-off' if not a.is_active else '' }}" data-id="{{ a.id }}">
             {% set auto = a.get('auto') %}
             {% set auto_on = auto and auto.enabled %}
             {% set st = (a.get('auto_status') or {'kind': 'on'}) if auto_on else none %}
-            <span class="acc-dot {{ 'warn' if a.needs_reauth else ('on' if a.is_active else 'off') }}"></span>
+            {% set dot_word = 'Re-auth required' if a.needs_reauth else ('Active' if a.is_active else 'Disabled') %}
+            <span class="acc-dot {{ 'warn' if a.needs_reauth else ('on' if a.is_active else 'off') }}" role="img" aria-label="{{ dot_word }}" title="{{ dot_word }}"></span>
             <div class="acc-id">
                 <span class="acc-name-line">
-                    <span class="acc-label">{{ a.label }}</span>
+                    <span class="acc-label" id="acc-name-{{ a.id }}">{{ a.label }}</span>
                     {% if a.get('grant_age_days') is not none %}
-                    <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}"
+                    <span class="acc-age{{ ' warn' if a.grant_age_days >= grant_warn_days|default(25) else '' }}" tabindex="0"
                           title="Anthropic OAuth grants expire ~28 days after authorization — use Refresh session before that to avoid an interruption.">grant {{ a.grant_age_days }}d</span>
                     {% endif %}
                 </span>
@@ -68,7 +69,7 @@
             {% if a.last_error %}<span class="acc-error" title="{{ a.last_error }}">⚠ {{ a.last_error|truncate(70, True) }}</span>{% endif %}
             <span class="acc-actions">
                 {% if a.is_active %}
-                <button class="primer" onclick="startSession({{ a.id }})">Start 5h</button>
+                <button class="primer" onclick="startSession({{ a.id }})" aria-describedby="acc-name-{{ a.id }}">Start 5h…</button>
                 {%- if not auto_on %}
                 {% set auto_title = 'Auto 5h is off. Turn it on to start each 5-hour window automatically.' %}
                 {%- elif st.kind in ('hold', 'global', 'retrying') %}
@@ -78,26 +79,38 @@
                 {%- else %}
                 {% set auto_title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends.' %}
                 {%- endif %}
-                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}"{% if auto_on and st.kind == 'last_start' %} data-auto-at="{{ st.at.isoformat(timespec='seconds') }}"{% endif %} title="{{ auto_title }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
-                <button class="primer" onclick="resetLimit({{ a.id }})">Limit resets</button>
+                <button class="primer auto-toggle{{ ' auto-on' if auto_on else '' }}" aria-pressed="{{ 'true' if auto_on else 'false' }}" data-id="{{ a.id }}" data-enabled="{{ 1 if auto_on else 0 }}"{% if auto_on and st.kind == 'last_start' %} data-auto-at="{{ st.at.isoformat(timespec='seconds') }}"{% endif %} title="{{ auto_title }}" aria-describedby="acc-name-{{ a.id }} acc-auto-tip-{{ a.id }}">Auto 5h: {{ 'on' if auto_on else 'off' }}</button>
+                <span id="acc-auto-tip-{{ a.id }}" hidden>{{ auto_title }}</span>
+                <button class="primer" onclick="resetLimit({{ a.id }})" aria-describedby="acc-name-{{ a.id }}">Limit resets…</button>
                 {% endif %}
-                <button class="reauth" data-email="{{ a.email }}" data-label="{{ a.label }}">Refresh session</button>
-                {% if a.is_active %}
-                <button onclick="op({{ a.id }}, 'disable')">Disable</button>
-                {% else %}
-                <button onclick="op({{ a.id }}, 'enable')">Enable</button>
+                <button class="reauth" data-email="{{ a.email }}" data-label="{{ a.label }}" aria-describedby="acc-name-{{ a.id }}">Refresh session</button>
+                {% if not a.is_active %}
+                <button onclick="op({{ a.id }}, 'enable')" aria-describedby="acc-name-{{ a.id }}">Enable</button>
                 {% endif %}
-                <button class="rename-btn" data-id="{{ a.id }}" data-label="{{ a.label }}">Rename</button>
-                <button class="danger" onclick="delAcc({{ a.id }})">Delete</button>
             </span>
+            {#- Less frequent actions in a menu, so every row keeps the same few
+                buttons and Delete is never one stray tap away. -#}
+            <div class="acc-more">
+                <button type="button" class="acc-more-btn" id="acc-more-{{ a.id }}" aria-haspopup="menu" aria-expanded="false"
+                        aria-controls="acc-menu-{{ a.id }}" aria-label="More actions" aria-describedby="acc-name-{{ a.id }}" title="More actions">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>
+                </button>
+                <div class="acc-menu" id="acc-menu-{{ a.id }}" role="menu" aria-labelledby="acc-more-{{ a.id }} acc-name-{{ a.id }}" hidden>
+                    {% if a.is_active %}
+                    <button type="button" role="menuitem" tabindex="-1" data-action="disable" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Disable</button>
+                    {% endif %}
+                    <button type="button" role="menuitem" tabindex="-1" data-action="rename" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Rename…</button>
+                    <button type="button" role="menuitem" tabindex="-1" class="danger" data-action="delete" data-id="{{ a.id }}" aria-describedby="acc-name-{{ a.id }}">Delete…</button>
+                </div>
+            </div>
         </div>
         {% else %}
         <p class="acc-empty">No accounts — add your first account below.</p>
         {% endfor %}
     </section>
 
-    <p class="section-label">Add account</p>
-    <section class="accounts-panel add-account">
+    <h2 class="section-label" id="add-heading">Add account</h2>
+    <section class="accounts-panel add-account" aria-labelledby="add-heading">
         <div class="add-step">
             <div class="step-head">
                 <span class="step-no">1</span>
@@ -128,7 +141,9 @@
             </div>
             <div class="step-content">
                 <div class="add-form">
+                    <label class="sr-only" for="code-input">Authorization code (code#state)</label>
                     <input id="code-input" class="code-input" type="text" placeholder="paste code#state" autocomplete="off">
+                    <label class="sr-only" for="label-input">Account label (optional)</label>
                     <input id="label-input" class="label-input" type="text" placeholder="label (optional)">
                     <button class="btn-ghost" onclick="completeOAuth()">Add account</button>
                 </div>
@@ -174,7 +189,9 @@ function dismissToast(el) {
     setTimeout(done, 300);                    // fallback if transitionend never fires (reduced-motion / detached)
 }
 let _modalUid = 0;
-function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false}) {
+// defaultFocus 'cancel' starts a consequential confirm (Delete, Start 5h, Use
+// reset) on Cancel, so Enter or Space on a fresh dialog never commits it.
+function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false, defaultFocus = 'confirm'}) {
     // Re-entry guard: a second dialog (double-click / another row) would stack
     // backdrops and document keydown listeners. One at a time.
     if (document.querySelector('.modal-backdrop')) return Promise.resolve(false);
@@ -202,7 +219,8 @@ function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Ca
         if (main) main.inert = true;                 // hide background from AT + tab order
         document.body.appendChild(backdrop);
         requestAnimationFrame(() => backdrop.classList.add('show'));
-        confirmBtn.focus();
+        const startBtn = defaultFocus === 'cancel' ? cancelBtn : confirmBtn;
+        startBtn.focus();
         let done = false;
         function close(result) {
             if (done) return;                        // idempotent
@@ -222,7 +240,7 @@ function confirmDialog({title, body, confirmLabel = 'Confirm', cancelLabel = 'Ca
             // natively on Enter/Space, so Enter-on-Cancel cancels (critical for Delete).
             else if (e.key === 'Tab') {
                 e.preventDefault();
-                if (!backdrop.contains(document.activeElement)) { confirmBtn.focus(); return; }
+                if (!backdrop.contains(document.activeElement)) { startBtn.focus(); return; }
                 (document.activeElement === confirmBtn ? cancelBtn : confirmBtn).focus();
             }
         }
@@ -375,6 +393,56 @@ function chooseDialog({title, body = '', options, cancelLabel = 'Cancel'}) {
         document.addEventListener('keydown', onKey);
     });
 }
+// The account's current name, read from its row (never inlined into the script),
+// so dialogs and toasts can say which account they act on.
+function accLabel(id) {
+    const el = document.getElementById(`acc-name-${id}`);
+    return el ? el.textContent.trim() : 'this account';
+}
+// POST one account op and read its answer. Resolves to {ok: true, data} only when
+// the server confirms ({ok: true}); otherwise {ok: false, error} with a message
+// fit for a toast: the server's own words when it sent any.
+async function accountRequest(url, params) {
+    let r;
+    try {
+        r = await fetch(url, params
+            ? {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+               body: new URLSearchParams(params)}
+            : {method: 'POST'});
+    } catch (e) {
+        return {ok: false, error: 'Could not reach the server. Check the connection and try again.'};
+    }
+    const d = await r.json().catch(() => null);
+    if (r.ok && d && d.ok) return {ok: true, data: d};
+    if (d && d.error) return {ok: false, error: d.error};
+    // An expired login answers with the login page (HTML), not JSON.
+    if (r.redirected || (r.ok && !d)) return {ok: false, error: 'Your login has expired. Reload the page and log in again.'};
+    return {ok: false, error: r.ok ? 'The server did not confirm the change. Reload the page to check.'
+                                   : `The server answered HTTP ${r.status}.`};
+}
+// A success toast that outlives the reload which redraws the list: kept in
+// sessionStorage and shown once on the next load. Without storage (private
+// mode, blocked site data) it shows now and the reload waits a moment.
+const FLASH_KEY = 'accounts-flash';
+function reloadWithToast(message) {
+    try {
+        sessionStorage.setItem(FLASH_KEY, message);
+    } catch (e) {
+        showToast(message, 'ok');
+        setTimeout(() => location.reload(), 1600);
+        return;
+    }
+    location.reload();
+}
+function takeFlash() {
+    try {
+        const message = sessionStorage.getItem(FLASH_KEY);
+        sessionStorage.removeItem(FLASH_KEY);
+        return message;
+    } catch (e) {
+        return null;
+    }
+}
 async function startOAuth(hint) {
     const r = await fetch('/accounts/add', {method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -430,14 +498,17 @@ async function completeOAuth() {
     }
 }
 async function op(id, name) {
-    await fetch(`/accounts/${id}/${name}`, {method:'POST'});
-    location.reload();
+    const label = accLabel(id);
+    const res = await accountRequest(`/accounts/${id}/${name}`);
+    if (!res.ok) { showToast(`Could not ${name} ${label}: ${res.error}`, 'err'); return; }
+    reloadWithToast(`${label} ${name === 'disable' ? 'disabled' : 'enabled'}.`);
 }
 async function startSession(id) {
+    const name = accLabel(id);
     const ok = await confirmDialog({
-        title: 'Start a fresh 5h window?',
+        title: `Start a fresh 5h window for ${name}?`,
         body: 'Sends a tiny "Hi" to Haiku to anchor the start of this account\'s 5-hour usage window.',
-        confirmLabel: 'Start 5h', cancelLabel: 'Cancel'
+        confirmLabel: 'Start 5h', cancelLabel: 'Cancel', defaultFocus: 'cancel'
     });
     if (!ok) return;
     showToast('Starting 5h window…', 'load', {sticky: true});
@@ -500,6 +571,7 @@ function noteResetRateLimit(id, d) {
 // first so the confirm dialog shows real availability — and because resets are a
 // limited resource, an unavailable one is never claimed from a stale button.
 async function resetLimit(id) {
+    const name = accLabel(id);
     // Every status read is a real usage request for that account, and the usage
     // endpoint is rate-limited per account (a 429 there also blocks the
     // collector's polling). Opening and cancelling the picker repeatedly must
@@ -587,7 +659,7 @@ async function resetLimit(id) {
             poll();
         });
         const pending = confirmDialog({
-            title: `Use ${resetName(g)}?`,
+            title: `Use ${resetName(g)} on ${name}?`,
             // Three short lines (the dialog body keeps line breaks): what is
             // used now, a blank line, then what the click costs.
             body: [
@@ -595,7 +667,7 @@ async function resetLimit(id) {
                 used ? '' : null,
                 `${left > 1 ? `${left - 1} more left after this.` : 'This is your last one.'} Cannot be undone.`,
             ].filter(l => l !== null).join('\n'),
-            confirmLabel: 'Use reset', cancelLabel: 'Cancel'
+            confirmLabel: 'Use reset', cancelLabel: 'Cancel', defaultFocus: 'cancel'
         });
         // Line breaks for this one dialog only — the shared dialog code and its
         // stylesheet rule stay as they are.
@@ -630,9 +702,9 @@ async function resetLimit(id) {
             return;
         }
         const ok = await confirmDialog({
-            title: 'Use a limit reset?',
+            title: `Use a limit reset on ${name}?`,
             body: 'Resets this account\'s current usage limit now. Resets are limited — one will be consumed.',
-            confirmLabel: 'Use reset', cancelLabel: 'Cancel'
+            confirmLabel: 'Use reset', cancelLabel: 'Cancel', defaultFocus: 'cancel'
         });
         if (!ok) return;
     }
@@ -660,38 +732,116 @@ async function resetLimit(id) {
     }
 }
 async function delAcc(id) {
+    const name = accLabel(id);
     const ok = await confirmDialog({
-        title: 'Delete this account?',
+        title: `Delete ${name}?`,
         body: 'The account is removed but its snapshot history is kept.',
-        confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true
+        confirmLabel: 'Delete', cancelLabel: 'Cancel', danger: true, defaultFocus: 'cancel'
     });
     if (!ok) return;
-    await fetch(`/accounts/${id}/delete`, {method:'POST'});
-    location.reload();
+    const res = await accountRequest(`/accounts/${id}/delete`);
+    if (!res.ok) { showToast(`Could not delete ${name}: ${res.error}`, 'err'); return; }
+    reloadWithToast(`${name} deleted. Its usage history is kept.`);
 }
-async function renameAcc(id, current = '') {
+async function renameAcc(id) {
+    const current = accLabel(id);
     const label = await promptDialog({
-        title: 'Rename account', label: 'New account label',
+        title: `Rename ${current}`, label: 'New account label',
         value: current, placeholder: 'Account label',
         confirmLabel: 'Save', cancelLabel: 'Cancel'
     });
     if (label === null) return;                 // cancelled
     const trimmed = label.trim();
-    if (!trimmed || trimmed === current) return; // empty or unchanged → no-op
-    await fetch(`/accounts/${id}/rename`, {method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:new URLSearchParams({label: trimmed})});
-    location.reload();
+    if (!trimmed) { showToast('The name cannot be empty. Nothing was changed.', 'info'); return; }
+    if (trimmed === current) return;            // unchanged → no-op
+    const res = await accountRequest(`/accounts/${id}/rename`, {label: trimmed});
+    if (!res.ok) { showToast(`Could not rename ${current}: ${res.error}`, 'err'); return; }
+    // Updated in place, no reload: the name, and the label a later Refresh
+    // session pre-fills (a stale one would put the old name back).
+    document.getElementById(`acc-name-${id}`).textContent = trimmed;
+    const reauthBtn = document.querySelector(`.account-row[data-id="${id}"] .reauth`);
+    if (reauthBtn) reauthBtn.dataset.label = trimmed;
+    showToast(`Renamed ${current} to ${trimmed}.`, 'ok');
 }
 // Wire re-auth buttons via data-email/data-label (read with dataset, never inlined
 // into a JS string) so an email can't break out of an inline handler and execute.
 document.querySelectorAll('.reauth').forEach(btn => {
     btn.addEventListener('click', () => reauth(btn.dataset.email, btn.dataset.label));
 });
-// Rename via data-id/data-label (read with dataset, never inlined) so a label can't
-// break out of an inline handler; the current label pre-fills the prompt modal.
-document.querySelectorAll('.rename-btn').forEach(btn => {
-    btn.addEventListener('click', () => renameAcc(btn.dataset.id, btn.dataset.label));
+// --- Per-row "More actions" menus (Disable, Rename, Delete): the menu button
+// pattern. Items are read via data-action/data-id (never inlined into JS); the
+// current label is read from the row, so a label can't break out of a handler.
+function runMenuAction(action, id) {
+    if (action === 'disable' || action === 'enable') op(id, action);
+    else if (action === 'rename') renameAcc(id);
+    else if (action === 'delete') delAcc(id);     // still behind its confirm dialog
+}
+function menuOf(btn) { return document.getElementById(btn.getAttribute('aria-controls')); }
+function menuItems(menu) { return [...menu.querySelectorAll('[role="menuitem"]')]; }
+function openMenu(btn, focusLast = false) {
+    closeMenus();
+    const menu = menuOf(btn);
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    const items = menuItems(menu);
+    (focusLast ? items[items.length - 1] : items[0]).focus();
+}
+function closeMenu(btn, returnFocus) {
+    const menu = menuOf(btn);
+    if (menu.hidden) return;
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    if (returnFocus) btn.focus();
+}
+function closeMenus() {
+    document.querySelectorAll('.acc-more-btn[aria-expanded="true"]').forEach(b => closeMenu(b, false));
+}
+function wireMenu(btn) {
+    const menu = menuOf(btn);
+    // A mouse press moves focus from an item onto this button before the click
+    // fires; remember it so focusout leaves the toggle to the click handler.
+    let pressing = false;
+    btn.addEventListener('pointerdown', () => { pressing = true; });
+    btn.addEventListener('pointerleave', () => { pressing = false; });
+    btn.addEventListener('pointercancel', () => { pressing = false; });
+    btn.addEventListener('click', () => {
+        pressing = false;
+        if (btn.getAttribute('aria-expanded') === 'true') closeMenu(btn, true);
+        else openMenu(btn);
+    });
+    btn.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openMenu(btn, e.key === 'ArrowUp'); }
+        else if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); closeMenu(btn, true); }
+    });
+    menu.addEventListener('keydown', e => {
+        const items = menuItems(menu);
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); closeMenu(btn, true); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+        else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+    });
+    // Tab or Shift+Tab away closes it, including Shift+Tab back onto the "⋯"
+    // button (it shares the menu's parent). A null relatedTarget (Safari does not
+    // focus a clicked button) is left to the click handlers, or the item's click
+    // would be lost.
+    menu.addEventListener('focusout', e => {
+        if (!e.relatedTarget || menu.contains(e.relatedTarget)) return;
+        if (e.relatedTarget === btn && pressing) return;   // a click on "⋯" toggles it
+        closeMenu(btn, false);
+    });
+    menu.addEventListener('click', e => {
+        const item = e.target.closest('[role="menuitem"]');
+        if (!item) return;
+        closeMenu(btn, true);                     // focus back on the button, so a dialog returns it there
+        runMenuAction(item.dataset.action, item.dataset.id);
+    });
+}
+document.querySelectorAll('.acc-more-btn').forEach(wireMenu);
+// A click anywhere else closes an open menu.
+document.addEventListener('click', e => {
+    if (!e.target.closest('.acc-more')) closeMenus();
 });
 // Auto 5h toggle: data-id/data-enabled read via dataset (never inlined into JS).
 async function toggleAuto(btn) {
@@ -703,17 +853,10 @@ async function toggleAuto(btn) {
             confirmLabel: 'Turn on', cancelLabel: 'Cancel'});
         if (!ok) return;
     }
-    try {
-        const r = await fetch(`/accounts/${btn.dataset.id}/auto_prime`, {method:'POST',
-            headers:{'Content-Type':'application/x-www-form-urlencoded'},
-            body:new URLSearchParams({enabled: turnOn ? '1' : '0'})});
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) { showToast(data.error || 'Could not change Auto 5h.', 'err'); return; }
-        showToast(turnOn ? 'Auto 5h turned on.' : 'Auto 5h turned off.', 'ok');
-        location.reload();
-    } catch (e) {
-        showToast('Could not change Auto 5h.', 'err');
-    }
+    const name = accLabel(btn.dataset.id);
+    const res = await accountRequest(`/accounts/${btn.dataset.id}/auto_prime`, {enabled: turnOn ? '1' : '0'});
+    if (!res.ok) { showToast(`Could not change Auto 5h for ${name}: ${res.error}`, 'err'); return; }
+    reloadWithToast(turnOn ? `Auto 5h turned on for ${name}.` : `Auto 5h turned off for ${name}.`);
 }
 document.querySelectorAll('.auto-toggle').forEach(btn => {
     btn.addEventListener('click', () => toggleAuto(btn));
@@ -732,9 +875,15 @@ document.querySelectorAll('.acc-auto time.auto-time').forEach(t => {
 // The chip may be cut short on narrow rows; its tooltip carries the full text.
 document.querySelectorAll('.acc-auto').forEach(el => { el.title = el.textContent.trim(); });
 // Healthy state: the toggle's tooltip names the last start in local time.
+// The success toast of an op that reloaded the page, once.
+const flash = takeFlash();
+if (flash) showToast(flash, 'ok');
 document.querySelectorAll('.auto-toggle[data-auto-at]').forEach(btn => {
     btn.title = 'Auto 5h is on. It starts the next 5-hour window as soon as this one ends. '
         + 'Last start: ' + fmtAutoTime(btn.dataset.autoAt) + '.';
+    // The same sentence for screen readers (the toggle's aria-describedby).
+    const tip = document.getElementById(`acc-auto-tip-${btn.dataset.id}`);
+    if (tip) tip.textContent = btn.title;
 });
 </script>
 </body>

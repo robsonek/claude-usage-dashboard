@@ -241,8 +241,8 @@ def test_problem_chip_sits_before_the_action_buttons(client):
 def test_auto_toggle_is_next_to_start_5h():
     with open(os.path.join(BASE, 'templates/accounts.html'), encoding='utf-8') as f:
         src = f.read()
-    start = src.index('>Start 5h</button>')
-    assert src.index('auto-toggle', start) < src.index('>Limit resets</button>', start)
+    start = src.index('>Start 5h…</button>')
+    assert src.index('auto-toggle', start) < src.index('>Limit resets…</button>', start)
 
 
 def test_accounts_stylesheet_is_cache_busted_by_version():

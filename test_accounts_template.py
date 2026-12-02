@@ -52,7 +52,7 @@ def test_rendered_template_escapes_malicious_email():
 def test_start_session_button_present():
     html = _read("templates/accounts.html")
     assert 'startSession({{ a.id }})' in html
-    assert '>Start 5h<' in html
+    assert '>Start 5h…<' in html
 
 
 def test_start_session_js_handler_defined():
