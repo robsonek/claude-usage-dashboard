@@ -86,7 +86,7 @@ header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.01em}
 .stale-badge{margin-left:auto;align-self:center;font-family:var(--mono);font-size:.58rem;font-weight:600;letter-spacing:.06em;color:var(--warn);background:rgba(245,165,36,.12);border:1px solid rgba(245,165,36,.32);padding:2px 7px;border-radius:5px;white-space:nowrap;cursor:default}
 .status-card.is-stale{box-shadow:inset 0 0 0 1px rgba(245,165,36,.32)}
 .status-card.is-stale .status-value>span:first-child{opacity:.7}
-.progress-container{height:6px;background:var(--panel-2);border-radius:3px;overflow:hidden;margin-bottom:13px}
+.progress-container{position:relative;height:6px;background:var(--panel-2);border-radius:3px;margin-bottom:13px}
 .progress-bar{height:100%;border-radius:3px;transition:width .5s ease;background:var(--mid)}
 .progress-bar.ok{background:var(--ok)}
 .progress-bar.warning{background:var(--warn)}
@@ -123,6 +123,9 @@ header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.01em}
 .time-btn{font-family:var(--mono);padding:5px 11px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--mid);cursor:pointer;font-size:.72rem;transition:all .15s}
 .time-btn:hover{border-color:var(--accent-border);color:var(--accent)}
 .time-btn.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600}
+/* In the History header: heading left, ranges right; they wrap below when narrow */
+.history-head{flex-wrap:wrap;row-gap:10px}
+.history-head .chart-controls{margin:0;padding:0;background:none;justify-content:flex-end}
 
 /* Charts */
 .charts{display:grid;grid-template-columns:1fr;gap:14px;margin-bottom:26px}
@@ -175,11 +178,16 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 }
 
 /* Account bar on the dashboard (mini-card per account; hidden when ≤1 active) */
-.account-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
+/* Balanced rows of equal-width cards: the script sets --cols from the card
+   count (balancedColumns in dashboard-logic.js: 5 cards -> 3 + 2, 7 -> 4 + 3)
+   and the shorter last row is centred, so no card stretches and every meter
+   has the same length. The defaults only shape the loading skeleton. */
+.account-bar{--cols:3;--acc-gap:10px;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--acc-gap);margin:0 0 22px;padding:10px 14px;background:var(--panel);border-radius:9px}
+/* Owner: the shorter last row stretches to the full width (cards grow from the column width). */
+.account-bar>.acc-mini{flex:1 1 calc((100% - (var(--cols) - 1) * var(--acc-gap)) / var(--cols) - .1px);min-width:0}
 /* display:flex would defeat the hidden attribute (JS hides the bar when <=1 account) */
 .account-bar[hidden]{display:none}
-.acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;flex:1 1 250px;min-width:0;transition:all .15s}
-.acc-mini:hover{border-color:var(--accent-border);color:var(--accent);transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.35)}
+.acc-mini{position:relative;font-family:var(--mono);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 15px;color:var(--mid);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:9px;min-width:0;transition:all .15s}
 .acc-mini.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
 .acc-mini-label{font-weight:600;font-size:.86rem;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
 /* The whole card selects the account: a stretched button inside the H3 */
@@ -197,8 +205,9 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-vdot.ok{background:var(--ok);box-shadow:0 0 7px var(--ok)}
 .acc-vdot.warning{background:var(--warn);box-shadow:0 0 7px var(--warn)}
 .acc-vdot.critical{background:var(--crit);box-shadow:0 0 7px var(--crit)}
-/* Blocked: meters visibly out of play (tracks dimmed, text stays readable) */
-.acc-mini.is-blocked .acc-mini-bar{opacity:.35}
+/* Blocked: the exhausted meter stays saturated; the others are out of play
+   (tracks dimmed, text stays readable) */
+.acc-mini-meter.is-dimmed .acc-mini-bar{opacity:.35}
 /* Disabled: desaturated, with its reading age on a visible line */
 .acc-mini.is-off .acc-vdot,.acc-mini.is-off .acc-mini-meter{filter:grayscale(1)}
 .acc-lastread{font-size:.68rem;color:var(--mid)}
@@ -214,16 +223,21 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-mini-type{margin-left:auto;flex:none;font-weight:500;font-size:.58rem;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-border);padding:2px 7px;border-radius:5px}
 /* Radio dot = "this is a selectable option": empty ring, filled when active */
 .acc-mini-radio{flex:none;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--label);transition:all .15s}
-.acc-mini:hover .acc-mini-radio{border-color:var(--accent)}
 .acc-mini.active .acc-mini-radio{border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 2.5px var(--panel)}
+/* Hover only where a pointer hovers (no sticky hover after a tap), and neutral:
+   a lifted grey edge, never the cyan selected look. */
+@media(hover:hover){
+  .acc-mini:not(.active):hover{border-color:#2b3b4b;transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.35)}
+  .acc-mini:not(.active):hover .acc-mini-radio{border-color:var(--mid)}
+}
 /* Per-metric meter rows (label · bar · %) — colors mirror the STATUS cards. */
 .acc-mini-meter{display:flex;align-items:center;gap:9px;font-size:.7rem;font-variant-numeric:tabular-nums}
 .acc-mini-meter .m-lbl{color:var(--label);flex:none;width:52px}
 .acc-mini-bar{flex:1;height:6px;background:var(--panel-2);border-radius:3px;position:relative}
-/* Target tick — two layers: the element is a panel-colored notch confined to the
+/* Even-pace tick — two layers: the element is a panel-colored notch confined to the
    track's height (equal 2px gaps), the amber core overhangs it via ::before */
-.acc-mini-tick{position:absolute;top:0;bottom:0;width:6px;margin-left:-3px;background:var(--panel)}
-.acc-mini-tick::before{content:"";position:absolute;left:2px;top:50%;height:14px;transform:translateY(-50%);width:2px;border-radius:1px;background:#f5a524}
+.acc-mini-tick,.pace-tick{position:absolute;top:0;bottom:0;width:6px;margin-left:-3px;background:var(--panel)}
+.acc-mini-tick::before,.pace-tick::before{content:"";position:absolute;left:2px;top:50%;height:14px;transform:translateY(-50%);width:2px;border-radius:1px;background:#f5a524}
 .acc-mini-fill{display:block;height:100%;border-radius:3px;background:var(--mid);transition:width .5s ease}
 .acc-mini-fill.ok{background:var(--ok)}
 .acc-mini-fill.warning{background:var(--warn)}
@@ -233,6 +247,8 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
 .acc-mini-meter .m-val.ok{color:var(--ok)}
 .acc-mini-meter .m-val.warning{color:var(--warn)}
 .acc-mini-meter .m-val.critical{color:var(--crit)}
+/* Rose on the selected card's cyan tint: --crit is 4.12:1 there, this is 5.63:1 */
+.acc-mini.active .acc-mini-meter .m-val.critical{color:#fb7185}
 /* Missing reading: empty hatched track and the words, never a full bar */
 .acc-mini-meter.no-reading .acc-mini-bar{background:repeating-linear-gradient(135deg,var(--panel-2) 0 3px,var(--border) 3px 6px)}
 .acc-mini-meter .m-val.m-none{width:103px;color:var(--label)}
@@ -384,6 +400,8 @@ footer{text-align:center;padding:16px 0 4px;font-family:var(--mono);color:var(--
   /* Time ranges as a 4x2 grid of full-height targets */
   .dashboard-page .chart-controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px}
   .dashboard-page .time-btn{min-height:44px;padding:0;font-size:.74rem}
+  .dashboard-page .history-head .chart-controls{width:100%;padding:0}
+  .dashboard-page .account-bar{--cols:1}
   .dashboard-page .acc-toggle{min-height:44px;padding:0 14px}
 }
 @media(prefers-reduced-motion:reduce){

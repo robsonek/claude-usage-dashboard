@@ -1,7 +1,9 @@
 // Dashboard page: account switcher, one card per limit, history charts.
-// Pure helpers (time formats, verdicts, Target line) live in dashboard-logic.js,
-// loaded first: SEVERITY, capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
-// hoursUntil, levelClass, meterClass, limitName, limitVerdict,
+// Pure helpers (time formats, verdicts, even-pace line) live in dashboard-logic.js,
+// loaded first: capitalize, fmtAbs, fmtRel, fmtRelSpoken, fmtAgo,
+// hoursUntil, limitSeverity, blockingLimit, limitName, limitVerdict,
+// maxColumns, balancedColumns,
+// xRange, gapLimit, breakGaps, hasPoints, DAILY_GAP_MS, dailyPeakEnvelope, paceFraction, resetsCell,
 // accountVerdictLine, bestNowNote, idealLine.
 
 const $ = id => document.getElementById(id);
@@ -112,7 +114,9 @@ const METERS = [
 
 // One meter row: label, track with fill and pace tick, % used, time to reset.
 // A missing reading draws an empty hatched track and says so, never a bar.
-function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHours) {
+// Colour comes from limitSeverity, like the limit cards; `blocked` = another
+// limit is exhausted (rose fill, muted value).
+function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHours, blocked) {
     const row = el('span', 'acc-mini-meter');
     const track = el('span', 'acc-mini-bar');
     const fill = el('span', 'acc-mini-fill');
@@ -124,22 +128,22 @@ function accountMeter(lbl, remaining, forecast, resetsAt, periodStart, periodHou
         return row;
     }
     const used = Math.round(100 - remaining);
-    const cls = meterClass(used, forecast);
+    const hrsLeft = resetsAt ? hoursUntil(resetsAt) : null;
+    const cls = limitSeverity({ used: 100 - remaining, forecast, blocked,
+                                resetPassed: hrsLeft !== null && hrsLeft <= 0 });
     fill.classList.add(cls);
     fill.style.width = Math.max(0, Math.min(used, 100)) + '%';
-    const val = el('span', 'm-val ' + cls, `${used}%`);
+    // A blocked limit's own number is out of play: no colour on the value.
+    const val = el('span', 'm-val ' + (blocked ? 'none' : cls), `${used}%`);
     const eta = el('span', 'm-eta');
     if (resetsAt) {
-        const hrs = hoursUntil(resetsAt);
-        eta.textContent = hrs > 0 ? fmtRel(hrs) : 'reset due';
+        eta.textContent = resetsCell(resetsAt).text;
         // Pace tick: where the bar would be now at an even burn rate
-        // (mirrors the charts' amber Target line).
-        const reset = new Date(resetsAt).getTime();
-        const start = periodStart ? new Date(periodStart).getTime() : reset - periodHours * 3600000;
-        const frac = (Date.now() - start) / (reset - start);
-        if (isFinite(frac)) {
+        // (mirrors the charts' amber Even pace line).
+        const frac = paceFraction(resetsAt, periodStart, periodHours);
+        if (frac !== null) {
             const tick = el('span', 'acc-mini-tick');
-            tick.style.left = (Math.max(0, Math.min(1, frac)) * 100) + '%';
+            tick.style.left = (frac * 100) + '%';
             track.append(tick);
         }
     }
@@ -197,6 +201,7 @@ function accountCard(a) {
     const head = el('h3', 'acc-mini-label');
     const btn = el('button', 'acc-mini-btn');
     btn.type = 'button';
+    btn.dataset.accountId = String(a.id);
     btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
     btn.setAttribute('aria-label', accountSentence(a, v));
     btn.addEventListener('click', () => switchAccount(a.id));
@@ -220,10 +225,21 @@ function accountCard(a) {
         head.append(type);
     }
 
+    // Exhausted limits (and what they block) use the same rule as the limit cards.
+    const exhausted = {};
+    for (const m of METERS) {
+        const f = meterFields(a, m.key);
+        const hrs = f.resetsAt ? hoursUntil(f.resetsAt) : null;
+        exhausted[m.key] = f.remaining !== null && f.remaining !== undefined && f.remaining <= 0
+            && !(hrs !== null && hrs <= 0);
+    }
     const meters = METERS.map(m => {
         const f = meterFields(a, m.key);
         const row = accountMeter(m.label || capitalize(a.model_name) || 'Model', f.remaining,
-                                 f.forecast, f.resetsAt, f.start, m.period);
+                                 f.forecast, f.resetsAt, f.start, m.period,
+                                 blockingLimit(m.key, exhausted) !== null);
+        // Blocked account: the exhausted meter stays fully saturated, the others dim.
+        if (a.verdict === 'blocked' && !exhausted[m.key]) row.classList.add('is-dimmed');
         row.setAttribute('aria-hidden', 'true');
         return row;
     });
@@ -261,13 +277,49 @@ async function loadAccountBar() {
     }
 }
 
+// Re-rendering replaces every card button, which would drop keyboard focus
+// to <body>: when focus was on a card, put it back on the same account's card.
+function focusedAccountId() {
+    const el = document.activeElement;
+    if (!el || !el.closest || !el.closest('#account-bar, #account-bar-disabled')) return null;
+    return el.dataset && el.dataset.accountId ? el.dataset.accountId : null;
+}
+
+function restoreAccountFocus(id) {
+    if (!id) return;
+    const btn = Array.from(document.querySelectorAll('.acc-mini-btn'))
+        .find(b => b.dataset.accountId === id);
+    if (btn) btn.focus({ preventScroll: true });
+}
+
+// Balanced rows of equal-width cards, each bar on its own (5 active -> 3 + 2
+// even when the disabled bar is open), from how many ~260px cards fit;
+// recomputed on every render, on Show/Hide disabled and on resize.
+// Phones get one column: the same breakpoint as the CSS phone rule, which the
+// inline --cols would otherwise override.
+const phoneLayout = window.matchMedia('(max-width: 599.98px)');
+function layoutAccountBars() {
+    const bars = [$('account-bar'), $('account-bar-disabled')];
+    const cs = getComputedStyle(bars[0]);
+    const width = $('account-section').clientWidth
+        - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const maxCols = maxColumns(width, phoneLayout.matches);
+    for (const b of bars) {
+        const cols = b.hidden ? 1 : balancedColumns(b.children.length, maxCols);
+        b.style.setProperty('--cols', String(cols));
+    }
+}
+
 function renderAccountBar() {
+    const focusId = focusedAccountId();
     const bar = $('account-bar');
     $('account-section').hidden = allAccounts.length <= 1;
     bar.hidden = activeAccounts.length === 0;
     bar.replaceChildren(...activeAccounts.map(accountCard));
     renderDisabledAccounts();
     renderSelectedHeader();
+    layoutAccountBars();
+    restoreAccountFocus(focusId);
 }
 
 // The limits section names whose numbers these are: "<Label> · <TYPE>".
@@ -310,6 +362,7 @@ function toggleDisabledAccounts() {
         }
     }
     renderDisabledAccounts();
+    layoutAccountBars();
 }
 
 function renderDisabledAccounts() {
@@ -336,6 +389,7 @@ function accountQuery() {
 // ---- Limit cards: one per limit, the reading plus its forecast ----
 const LIMIT_KEYS = ['weekly', 'session', 'model'];
 const API_KEY = { weekly: 'weekly', session: 'session', model: 'model_specific' };
+const PERIOD_HOURS = { weekly: 168, session: 5, model: 168 };
 let currentLimits = null;        // /api/current limits (null = no reading)
 let currentPredictions = {};     // /api/prediction
 
@@ -353,12 +407,12 @@ function isExhausted(q) {
 // An exhausted weekly (or model) limit blocks the account even while the
 // session limit has room, so the session card must not read as green.
 function blockerFor(key, limits) {
-    const candidates = key === 'session' ? ['weekly', 'model'] : key === 'model' ? ['weekly'] : [];
-    for (const other of candidates) {
-        const q = limits[API_KEY[other]];
-        if (isExhausted(q)) return { name: limitName(other, q.model), resetsAt: q.resets_at };
-    }
-    return null;
+    const exhausted = {};
+    for (const k of LIMIT_KEYS) exhausted[k] = isExhausted(limits[API_KEY[k]]);
+    const other = blockingLimit(key, exhausted);
+    if (!other) return null;
+    const q = limits[API_KEY[other]];
+    return { name: limitName(other, q.model), resetsAt: q.resets_at };
 }
 
 function renderLimitCards() {
@@ -373,7 +427,8 @@ function renderLimitCards() {
 }
 
 // Fill one limit card: verdict sentence, used %, meter, Trend / At reset /
-// Resets. Dot, meter and sentence share one state colour (State Triad Rule).
+// Resets. Dot, meter, sentence and values share one state colour from
+// limitSeverity (State Triad Rule).
 function setStatusCard(prefix, q, p, blockedBy) {
     const card = $('card-' + prefix);
     const bar = $(prefix + '-progress');
@@ -387,24 +442,26 @@ function setStatusCard(prefix, q, p, blockedBy) {
         card.classList.add('is-empty');
         verdict.className = 'verdict none';
         verdict.textContent = prefix === 'model' && currentLimits
-            ? 'No per-model limit on this account' : 'No reading for this limit yet';
+            ? 'No current per-model limit' : 'No reading for this limit yet';
         $(prefix + '-used').textContent = '--';
         bar.className = 'progress-bar';
         bar.style.width = '0%';
+        $(prefix + '-tick').hidden = true;
         for (const kv of ['trend', 'at-reset', 'reset']) $(`${prefix}-${kv}`).textContent = '--';
+        $(prefix + '-reset').title = '';
         $(prefix + '-at-reset').className = '';
+        $(prefix + '-at-reset').title = '';
+        $(prefix + '-at-reset-label').textContent = 'At reset';
         card.title = verdict.textContent;
         setStaleBadge(prefix, null);
         return;
     }
     const used = usedOf(q);
     const v = limitVerdict({ used, resetsAt: q.resets_at, prediction: p, blockedBy });
-    const toReset = hoursUntil(q.resets_at);
-    const resetPassed = toReset !== null && toReset <= 0;
-    // No forecast state: the meter falls back to the usage level.
-    const state = v.cls !== 'none' ? v.cls : (used !== null && !resetPassed ? levelClass(used) : null);
+    const state = v.cls !== 'none' ? v.cls : null;
+    const blocked = !!blockedBy && v.text.startsWith('Blocked by');
     if (state) card.classList.add(state);
-    if (blockedBy && v.text.startsWith('Blocked by')) card.classList.add('is-blocked');
+    if (blocked) card.classList.add('is-blocked');
     verdict.className = 'verdict ' + v.cls;
     verdict.textContent = v.text;
     // The sentence is visually hidden on a card with a reading: the dot and the
@@ -414,16 +471,27 @@ function setStatusCard(prefix, q, p, blockedBy) {
     $(prefix + '-used').textContent = used === null ? '--' : used.toFixed(1);
     bar.className = 'progress-bar' + (state ? ' ' + state : '');
     bar.style.width = (used === null ? 0 : Math.max(0, Math.min(used, 100))) + '%';
+    // The same amber even-pace tick as the account meters.
+    const tick = $(prefix + '-tick');
+    const frac = paceFraction(q.resets_at, q.period_start_at, PERIOD_HOURS[prefix]);
+    tick.hidden = frac === null;
+    if (frac !== null) tick.style.left = (frac * 100) + '%';
 
     const forecast = p && !p.low_confidence && !p.stale_data;
     $(prefix + '-trend').textContent = forecast && p.trend_per_hour !== null
         ? `${p.trend_per_hour.toFixed(1)}%/h` : '--';
+    // "Runs out <time>" (amber) when the forecast runs out before the reset,
+    // else "At reset ~N%" in the limit's colour; muted on a blocked limit.
+    const row = forecastRow({ prediction: p, severity: v.cls, blocked });
+    $(prefix + '-at-reset-label').textContent = row.label;
     const atReset = $(prefix + '-at-reset');
-    atReset.textContent = forecast && p.predicted_at_reset !== null
-        ? `~${Math.round(p.predicted_at_reset)}%` : '--';
-    atReset.className = v.cls !== 'none' ? 'at-reset-' + v.cls : '';
-    $(prefix + '-reset').textContent = q.resets_at ? fmtAbs(q.resets_at)
-        : (prefix === 'session' ? 'not started' : '--');
+    atReset.textContent = row.value;
+    atReset.title = row.title;
+    atReset.className = row.cls ? 'at-reset-' + row.cls : '';
+    // Relative like the account cards ("5d 11h"); the absolute time is the title.
+    const resets = resetsCell(q.resets_at, undefined, prefix === 'session' ? 'not started' : '--');
+    $(prefix + '-reset').textContent = resets.text;
+    $(prefix + '-reset').title = resets.title;
     setStaleBadge(prefix, q);
 }
 
@@ -559,20 +627,6 @@ function extractResetMarkers(data) {
     return out;
 }
 
-// Session at long ranges: one peak (max %) per calendar day instead of ~5h
-// ramps piling into a solid band.
-function dailyPeakEnvelope(data) {
-    const peak = new Map();
-    for (const p of data) {
-        const d = new Date(p.x);
-        d.setHours(0, 0, 0, 0);
-        const key = d.getTime();
-        const prev = peak.get(key);
-        if (prev === undefined || p.y > prev) peak.set(key, p.y);
-    }
-    return Array.from(peak.keys()).sort((a, b) => a - b).map(k => ({ x: new Date(k), y: peak.get(k) }));
-}
-
 // Hide segments that cross a period boundary, so neither line draws a
 // vertical drop across a reset (Usage is filled: hide the fill too).
 const targetSegment = {
@@ -621,8 +675,10 @@ function chartOptions() {
             legend: {
                 display: true,
                 position: 'top',
-                // Dataset order (Usage, Target); `order` would flip it otherwise.
-                labels: { sort: (a, b) => a.datasetIndex - b.datasetIndex }
+                // Dataset order (Usage, Even pace); `order` would flip it otherwise.
+                // A series that draws nothing in this range is not listed.
+                labels: { sort: (a, b) => a.datasetIndex - b.datasetIndex,
+                          filter: (item, data) => hasPoints(data.datasets[item.datasetIndex].data) }
             },
             tooltip: {
                 backgroundColor: '#0f161d',
@@ -643,13 +699,14 @@ function chartOptions() {
 }
 
 function chartDatasets(color, fill) {
-    const line = { pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 8, tension: 0.1 };
+    // spanGaps off: null points (breakGaps) break the line at missing data.
+    const line = { pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 8, tension: 0.1, spanGaps: false };
     return [
-        // order: lower draws later (on top) — keep Target above Usage.
+        // order: lower draws later (on top) — keep Even pace above Usage.
         { ...line, label: 'Usage', borderColor: color, backgroundColor: fill, fill: true,
           data: [], segment: usageSegment, order: 2 },
-        // backgroundColor gives the tooltip and legend swatch the Target colour.
-        { ...line, label: 'Target', borderColor: COLORS.target, backgroundColor: COLORS.target,
+        // backgroundColor gives the tooltip and legend swatch the Even pace colour.
+        { ...line, label: 'Even pace', borderColor: COLORS.target, backgroundColor: COLORS.target,
           borderDash: [2, 2], fill: false, data: [], segment: targetSegment, order: 1 }
     ];
 }
@@ -699,7 +756,7 @@ function setChart(key, usage, target, markers, emptyText) {
     chart.data.datasets[1].data = target;
     chart.$resetMarkerLines = markers;
     chart.update();
-    const isEmpty = usage.length === 0;
+    const isEmpty = !hasPoints(usage);
     $('panel-' + key).classList.toggle('is-empty', isEmpty);
     const empty = $(`chart-${key}-empty`);
     empty.hidden = !isEmpty;
@@ -712,15 +769,26 @@ function setChart(key, usage, target, markers, emptyText) {
         const last = usage[usage.length - 1];
         const n = markers.length;
         summary = `${title}, ${rangeLabel(currentTimeRange)}: latest ${last.y.toFixed(1)}% used at `
-            + `${fmtAbs(last.x)}; ${n} reset${n === 1 ? '' : 's'} in range.`;
+            + `${fmtAbs(last.x)}; ${n} reset${n === 1 ? '' : 's'} in range`
+            + (hasPoints(target) ? '; Even pace line shown.' : '.');
     }
     $('chart-' + key).setAttribute('aria-label', summary);
 }
 
-function applyTimeUnit(hours) {
+// Time unit, and the x axis pinned to the whole selected range (now - range .. now).
+function applyTimeRange(hours) {
+    const { min, max } = xRange(hours);
     for (const chart of Object.values(charts)) {
         Object.assign(chart.options.scales.x.time, { unit: hours >= 72 ? 'day' : 'hour' });
+        chart.options.scales.x.min = min;
+        chart.options.scales.x.max = max;
     }
+    return { min, max };
+}
+
+// A series with its gaps broken (null points where readings are missing).
+function withGaps(series) {
+    return breakGaps(series, gapLimit(currentTimeRange));
 }
 
 function seriesOf(history, apiKey) {
@@ -736,7 +804,6 @@ function seriesOf(history, apiKey) {
 
 async function updateCharts(hours = null) {
     if (hours !== null) currentTimeRange = hours;
-    applyTimeUnit(currentTimeRange);
     let history;
     try {
         const { ok, body } = await getJson(`/api/history?hours=${currentTimeRange}&` + accountQuery());
@@ -747,25 +814,31 @@ async function updateCharts(hours = null) {
         setFailed('history', true, error);       // keep the last drawn data
         return;
     }
+    const range = applyTimeRange(currentTimeRange);
     const noModel = currentLimits !== null && !(currentLimits || {}).model_specific;
     const emptyText = 'No readings in this range';
 
-    const weekly = seriesOf(history, 'weekly');
+    const weekly = withGaps(seriesOf(history, 'weekly'));
     setChart('weekly', weekly, idealLine(weekly, 168, false), extractResetMarkers(weekly), emptyText);
 
     // Session: ~5h windows pile up at 1m+, so collapse to a daily peak there.
-    // Shorter ranges draw the Target only for windows that saw any use.
+    // Shorter ranges draw the Even pace line only for windows that saw any use.
     const session = seriesOf(history, 'session');
     charts.session.data.datasets[0].label = currentTimeRange >= 720 ? 'Daily peak' : 'Usage';
     if (currentTimeRange >= 720) {
-        setChart('session', dailyPeakEnvelope(session), [], [], emptyText);
+        // Days without data break the peak line instead of a diagonal across them;
+        // the partial first day's peak sits at the range start, inside the axis.
+        setChart('session', breakGaps(dailyPeakEnvelope(session, range.min), DAILY_GAP_MS), [], [], emptyText);
     } else {
-        setChart('session', session, idealLine(session, 5, true), extractResetMarkers(session), emptyText);
+        const gapped = withGaps(session);
+        setChart('session', gapped, idealLine(gapped, 5, true), extractResetMarkers(session), emptyText);
     }
 
-    const model = seriesOf(history, 'model_specific');
+    // Old per-model history may still be charted after the limit went away;
+    // the card says there is none now.
+    const model = withGaps(seriesOf(history, 'model_specific'));
     setChart('model', model, idealLine(model, 168, false), extractResetMarkers(model),
-             noModel && model.length === 0 ? 'No per-model limit on this account' : emptyText);
+             noModel && !hasPoints(model) ? 'No current per-model limit' : emptyText);
 }
 
 // ---- Refresh ----
@@ -796,6 +869,8 @@ async function refreshAll(force) {           // first load, account switch, manu
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+    layoutAccountBars();                     // the loading skeleton too
+    window.addEventListener('resize', layoutAccountBars);
     initCharts();
     // Resolve (and correct) currentAccount before the first data fetch, so a
     // stale stored id can't make /api/current?account=N fail on first paint.

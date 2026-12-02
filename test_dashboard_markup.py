@@ -48,8 +48,10 @@ def test_main_landmark_and_heading_order(page):
     h1 = re.search(r'<h1.*?</h1>', page, re.S).group(0)
     # The version chip stays visible but out of the heading's accessible name.
     assert re.search(r'class="version-badge"[^>]*aria-hidden="true"', h1)
-    for section in ('Accounts', 'Time range', 'History'):
+    for section in ('Accounts', 'History'):
         assert re.search(r'<h2 class="section-label[^"]*"[^>]*>\s*' + section, page), section
+    # Round 2: the time range is a labelled group in the History header, not its own section.
+    assert 'role="group" aria-label="Time range"' in page
     assert re.search(r'<h2[^>]*id="selected-account"', page)
     assert len(re.findall(r'<h3 class="status-name"', page)) == 3   # one card per limit
     assert len(re.findall(r'<h3 class="chart-title"', page)) == 3
@@ -68,7 +70,7 @@ def test_charts_have_text_alternatives_and_empty_states(page, script):
     assert len(re.findall(r'<canvas[^>]*role="img"[^>]*aria-label="', page)) == 3
     assert len(re.findall(r'class="chart-empty"', page)) == 3
     assert 'No readings in this range' in script
-    assert 'No per-model limit on this account' in script
+    assert 'No current per-model limit' in script          # round 2 wording
     assert "setAttribute('aria-label'" in script
 
 
@@ -149,7 +151,7 @@ def test_limit_card_sentence_moves_to_tooltip_and_colour():
     with open(os.path.join(BASE, 'static/style.css'), encoding='utf-8') as f:
         css = f.read()
     assert 'card.title = v.text' in js                      # full sentence on hover
-    assert "'at-reset-' + v.cls" in js                      # At reset value takes the verdict colour
+    assert "'at-reset-' + row.cls" in js                    # forecast value takes the severity colour (round 2: forecastRow)
     # the sentence stays in the DOM for screen readers and empty states, but is
     # visually hidden on cards that have a reading
     assert '.status-card:not(.is-empty) .verdict{position:absolute' in css
