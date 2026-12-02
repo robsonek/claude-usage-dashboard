@@ -47,3 +47,6 @@ CLAUDE.md
 # Internal docs (superpowers plans/specs, audit reports) — kept local only, not
 # published to the public repo. Covers docs/audyt-*.md and docs/superpowers/.
 docs/
+
+# Impeccable design-tool state (local only)
+.impeccable/
