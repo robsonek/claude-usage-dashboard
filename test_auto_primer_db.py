@@ -161,3 +161,29 @@ def test_global_hold_survives_reopen(tmp_path, monkeypatch):
         assert d2.get_auto_prime_global_hold() == (until, 'HTTP 529 on account 4')
     finally:
         d2.close()
+
+
+def test_weekly_wait_roundtrip(db):
+    a = _add(db)
+    assert db.get_auto_prime_weekly_wait(a) is None
+    db.set_auto_prime_weekly_wait(a, '2026-12-06T05:00:00Z')
+    assert db.get_auto_prime_weekly_wait(a) == '2026-12-06T05:00:00Z'
+    assert db.get_auto_prime_weekly_wait(a + 999) is None
+
+
+def test_weekly_wait_column_added_to_an_existing_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
+    crypto_util._reset_cache()
+    path = str(tmp_path / 'old.db')
+    d1 = UsageDatabase(path)
+    a = _add(d1)
+    d1.conn.execute("ALTER TABLE accounts DROP COLUMN auto_prime_weekly_wait")
+    d1.conn.commit()
+    d1.close()
+    d2 = UsageDatabase(path)
+    try:
+        assert d2.get_auto_prime_weekly_wait(a) is None
+        d2.set_auto_prime_weekly_wait(a, '2026-12-06T05:00:00Z')
+        assert d2.get_auto_prime_weekly_wait(a) == '2026-12-06T05:00:00Z'
+    finally:
+        d2.close()

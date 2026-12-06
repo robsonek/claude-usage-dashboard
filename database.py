@@ -165,7 +165,9 @@ class UsageDatabase:
                 ('auto_prime_unconfirmed', 'INTEGER NOT NULL DEFAULT 0'),
                 ('auto_prime_hold_until', 'TEXT'),
                 ('auto_prime_soft_streak', 'INTEGER NOT NULL DEFAULT 0'),
-                ('auto_prime_last_error', 'TEXT')):
+                ('auto_prime_last_error', 'TEXT'),
+                # The weekly reset whose wait cron.log already reported.
+                ('auto_prime_weekly_wait', 'TEXT')):
             if col not in acc_cols:
                 cursor.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
         cursor.execute("""
@@ -850,6 +852,18 @@ class UsageDatabase:
     def confirm_auto_prime(self, account_id: int) -> None:
         self.conn.execute(
             "UPDATE accounts SET auto_prime_unconfirmed=0 WHERE id=?", (account_id,))
+        self.conn.commit()
+
+    def get_auto_prime_weekly_wait(self, account_id: int) -> Optional[str]:
+        """The weekly reset whose wait was last logged, or None."""
+        row = self.conn.execute(
+            "SELECT auto_prime_weekly_wait FROM accounts WHERE id=?",
+            (account_id,)).fetchone()
+        return row['auto_prime_weekly_wait'] if row else None
+
+    def set_auto_prime_weekly_wait(self, account_id: int, reset: str) -> None:
+        self.conn.execute(
+            "UPDATE accounts SET auto_prime_weekly_wait=? WHERE id=?", (reset, account_id))
         self.conn.commit()
 
     def get_prompt_locks(self, since: float) -> Dict[int, float]:

@@ -130,6 +130,25 @@ def test_confirmation_logged_as_info(db, monkeypatch, capsys):
     assert 'WARN: auto 5h' not in err
 
 
+def test_weekly_wait_logged_once_as_info(db, monkeypatch, capsys):
+    a = _add(db, 'a@x.com')
+    db.set_auto_prime_enabled(a, True)
+    used_up = {"five_hour": {"utilization": 0.0, "resets_at": PAST},
+               "seven_day": {"utilization": 100.0, "resets_at": "2999-01-01T00:00:00Z"}}
+    monkeypatch.setattr(collect_all.auf, '_http_get_usage', lambda token: used_up)
+    sent = []
+    monkeypatch.setattr(collect_all.auf, 'send_auto_primer',
+                        lambda *a, **kw: sent.append(1) or {})
+    assert collect_all.run(db) == 0
+    assert collect_all.run(db) == 0
+    err = capsys.readouterr().err
+    line = (f'] auto 5h: account {a} — weekly limit used up; '
+            'waiting for the weekly reset at 2999-01-01T00:00:00Z')
+    assert err.count(line) == 1
+    assert 'WARN: auto 5h' not in err
+    assert sent == []
+
+
 def test_auto_failure_on_one_account_does_not_stop_the_next(db, monkeypatch, capsys):
     a = _add(db, 'a@x.com')
     b = _add(db, 'b@x.com')
