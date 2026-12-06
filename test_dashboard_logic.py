@@ -105,15 +105,19 @@ def test_account_verdict_lines():
         == {'cls': 'warning', 'word': 'Ready', 'detail': 'session runs out ~1h 48m early'}
 
 
-def test_session_target_skips_idle_windows():
+def test_session_target_ramps_every_running_window():
+    # Auto 5h starts windows nobody has used yet: a running window with 0% used
+    # still gets its ramp. Only a reading without a window (no resetAt) gets none.
     data = ("[{x: new Date('2026-12-01T01:00:00Z'), y: 0, resetAt: '2026-12-01T05:00:00Z', periodStartAt: '2026-12-01T00:00:00Z'},"
             " {x: new Date('2026-12-01T02:00:00Z'), y: 0, resetAt: '2026-12-01T05:00:00Z', periodStartAt: '2026-12-01T00:00:00Z'},"
+            " {x: new Date('2026-12-01T05:30:00Z'), y: 0, resetAt: null, periodStartAt: null},"
             " {x: new Date('2026-12-01T07:00:00Z'), y: 0, resetAt: '2026-12-01T11:00:00Z', periodStartAt: '2026-12-01T06:00:00Z'},"
             " {x: new Date('2026-12-01T08:00:00Z'), y: 12, resetAt: '2026-12-01T11:00:00Z', periodStartAt: '2026-12-01T06:00:00Z'}]")
-    ys = js(f"L.idealLine({data}, 5, true).map(p => p.y)")
-    assert ys[:2] == [None, None]              # idle window: no ramp
-    assert ys[2] == 20 and ys[3] == 40         # active window keeps its ramp
-    assert js(f"L.idealLine({data}, 5, false).map(p => p.y)")[0] == 20   # weekly etc. unchanged
+    assert js("L.idealLine.length") == 2       # no idle-window filter left to switch on
+    ys = js(f"L.idealLine({data}, 5).map(p => p.y)")
+    assert ys[:2] == [20, 40]                  # idle but running window: ramp
+    assert ys[2] is None                       # no window: no ramp
+    assert ys[3] == 20 and ys[4] == 40         # used window: ramp as before
 
 
 def test_best_now_note_only_promises_what_forecasts_support():
