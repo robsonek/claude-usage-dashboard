@@ -237,6 +237,23 @@ def test_weekly_exhausted_without_reset_time_logged_once(db, sender):
     assert _run(db, a, api=_weekly_used_up(None)).message is None
 
 
+def test_weekly_reading_without_reset_keeps_the_logged_reset(db, sender):
+    # Greptile on PR #10: known -> missing -> known must not log three times.
+    a = _add(db)
+    assert _run(db, a, api=_weekly_used_up('2026-12-06T05:00:00Z')).message is not None
+    assert _run(db, a, api=_weekly_used_up(None)).message is None
+    assert _run(db, a, api=_weekly_used_up('2026-12-06T05:00:00Z')).message is None
+    assert db.get_auto_prime_weekly_wait(a) == '2026-12-06T05:00:00Z'
+
+
+def test_weekly_reading_without_reset_after_a_past_wait_is_logged(db, sender):
+    # The logged reset is already over: this is a new wait, even without a time.
+    a = _add(db)
+    db.set_auto_prime_weekly_wait(a, '2026-11-29T05:00:00Z')    # before NOW
+    out = _run(db, a, api=_weekly_used_up(None))
+    assert out.message == f'auto 5h: account {a} — weekly limit used up; waiting for the weekly reset'
+
+
 def test_weekly_exhausted_logged_for_each_account(db, sender):
     a = _add(db, 'a@x.com')
     b = _add(db, 'b@x.com')

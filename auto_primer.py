@@ -110,18 +110,24 @@ def _same_reset(a: str, b: str) -> bool:
     return abs((ta - tb).total_seconds()) < WEEKLY_RESET_SAME_S
 
 
-def _weekly_exhausted(db, acc_id: int, reset: Optional[str], tag: str) -> Outcome:
+def _weekly_exhausted(db, acc_id: int, reset: Optional[str], now: datetime,
+                      tag: str) -> Outcome:
     """Gate 4: no send while the weekly limit is used up; say so once per reset.
 
     reset: the weekly quota's resets_at ('2026-12-06T05:00:00Z') or None. A
-    second used-up stretch before the same reset (after a Limit reset) is not
-    logged again.
+    reading without a reset keeps the logged reset while that one is still
+    ahead, so known -> missing -> known logs once. A second used-up stretch
+    before the same reset (after a Limit reset) is not logged again.
     """
-    key = reset or _WEEKLY_RESET_UNKNOWN
     logged = db.get_auto_prime_weekly_wait(acc_id)
-    if logged is not None and _same_reset(logged, key):
-        return Outcome('weekly_exhausted')
-    db.set_auto_prime_weekly_wait(acc_id, key)
+    if logged is not None:
+        if reset is None:
+            logged_at = _parse_reset(logged)
+            if logged == _WEEKLY_RESET_UNKNOWN or (logged_at is not None and logged_at > now):
+                return Outcome('weekly_exhausted')
+        elif _same_reset(logged, reset):
+            return Outcome('weekly_exhausted')
+    db.set_auto_prime_weekly_wait(acc_id, reset or _WEEKLY_RESET_UNKNOWN)
     until = f' at {reset}' if reset else ''
     return Outcome('weekly_exhausted',
                    f'{tag} — weekly limit used up; waiting for the weekly reset{until}')
@@ -202,7 +208,7 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
     # is logged once per weekly reset, so a long gap is explained in cron.log.
     weekly = next((q for q in quotas if q['type'] == 'weekly'), None)
     if weekly is not None and weekly['percent_remaining'] <= 0:
-        return _weekly_exhausted(db, acc_id, weekly.get('resets_at'), tag)
+        return _weekly_exhausted(db, acc_id, weekly.get('resets_at'), now, tag)
 
     # 5. Back-off after a transient error.
     hold_until = state['hold_until']
