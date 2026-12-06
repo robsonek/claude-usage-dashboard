@@ -243,20 +243,14 @@ function accountVerdictLine(a, now) {
 // Even-pace line ("Even pace" in the legend): even use from 0% at period start to 100% at reset.
 // Each point carries periodStartAt frozen at insert time; the fallback period
 // length only covers rows that predate that column. Output stays 1:1 aligned
-// with the input. With `activeOnly` (session), a window without any usage gets
-// no ramp: a 5h window only starts on first use, so idle ramps are noise.
-function idealLine(data, fallbackPeriodHours, activeOnly) {
+// with the input. Every running window gets its ramp, used or not (Auto 5h
+// starts windows before anyone uses them); a reading without a reset has none.
+function idealLine(data, fallbackPeriodHours) {
     if (!Array.isArray(data) || data.length < 1) return [];
     const fallbackMs = fallbackPeriodHours * 3600000;
-    const key = p => p.periodStartAt || p.resetAt;
-    const active = new Set();
-    if (activeOnly) {
-        for (const p of data) if (p.resetAt && p.y > 0) active.add(key(p));
-    }
     return data.map(point => {
         const empty = { x: point.x, y: null, periodStart: null };
         if (!point.resetAt) return empty;
-        if (activeOnly && !active.has(key(point))) return empty;
         const resetMs = new Date(point.resetAt).getTime();
         const startMs = point.periodStartAt ? new Date(point.periodStartAt).getTime()
                                             : resetMs - fallbackMs;

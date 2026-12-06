@@ -820,10 +820,10 @@ async function updateCharts(hours = null) {
     const emptyText = 'No readings in this range';
 
     const weekly = withGaps(seriesOf(history, 'weekly'));
-    setChart('weekly', weekly, idealLine(weekly, 168, false), extractResetMarkers(weekly), emptyText);
+    setChart('weekly', weekly, idealLine(weekly, 168), extractResetMarkers(weekly), emptyText);
 
     // Session: ~5h windows pile up at 1m+, so collapse to a daily peak there.
-    // Shorter ranges draw the Even pace line only for windows that saw any use.
+    // Shorter ranges draw the Even pace line for every running window.
     const session = seriesOf(history, 'session');
     charts.session.data.datasets[0].label = currentTimeRange >= 720 ? 'Daily peak' : 'Usage';
     if (currentTimeRange >= 720) {
@@ -832,13 +832,13 @@ async function updateCharts(hours = null) {
         setChart('session', breakGaps(dailyPeakEnvelope(session, range.min), DAILY_GAP_MS), [], [], emptyText);
     } else {
         const gapped = withGaps(session);
-        setChart('session', gapped, idealLine(gapped, 5, true), extractResetMarkers(session), emptyText);
+        setChart('session', gapped, idealLine(gapped, 5), extractResetMarkers(session), emptyText);
     }
 
     // Old per-model history may still be charted after the limit went away;
     // the card says there is none now.
     const model = withGaps(seriesOf(history, 'model_specific'));
-    setChart('model', model, idealLine(model, 168, false), extractResetMarkers(model),
+    setChart('model', model, idealLine(model, 168), extractResetMarkers(model),
              noModel && !hasPoints(model) ? 'No current per-model limit' : emptyText);
 }
 
