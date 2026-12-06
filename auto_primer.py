@@ -48,6 +48,11 @@ GLOBAL_HOLD_AFTER_403_S = 3600
 # A window that ended less than this long ago still counts as running (clock
 # skew and usage-endpoint lag around the boundary).
 WINDOW_END_MARGIN_S = 30
+# The usage API reports the same weekly reset a second apart on alternate reads
+# (04:59:59 / 05:00:00); resets closer than this are one reset (weeks are days apart).
+WEEKLY_RESET_SAME_S = 3600
+# Stored as the logged weekly reset when the response carries no reset time.
+_WEEKLY_RESET_UNKNOWN = 'unknown'
 
 REASON_UNCONFIRMED = 'Disabled: the message was accepted but no 5h window started.'
 # {} is the error text: 'HTTP 401' or 'HTTP 401 <error type>'.
@@ -91,6 +96,43 @@ def claim_prompt(db, now: float, rng=random) -> Tuple[Optional[int], Optional[fl
     return index, None
 
 
+def _parse_reset(text: str) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+
+
+def _same_reset(a: str, b: str) -> bool:
+    ta, tb = _parse_reset(a), _parse_reset(b)
+    if ta is None or tb is None:
+        return a == b
+    return abs((ta - tb).total_seconds()) < WEEKLY_RESET_SAME_S
+
+
+def _weekly_exhausted(db, acc_id: int, reset: Optional[str], now: datetime,
+                      tag: str) -> Outcome:
+    """Gate 4: no send while the weekly limit is used up; say so once per reset.
+
+    reset: the weekly quota's resets_at ('2026-12-06T05:00:00Z') or None. A
+    reading without a reset keeps the logged reset while that one is still
+    ahead, so known -> missing -> known logs once. A second used-up stretch
+    before the same reset (after a Limit reset) is not logged again.
+    """
+    logged = db.get_auto_prime_weekly_wait(acc_id)
+    if logged is not None:
+        if reset is None:
+            logged_at = _parse_reset(logged)
+            if logged == _WEEKLY_RESET_UNKNOWN or (logged_at is not None and logged_at > now):
+                return Outcome('weekly_exhausted')
+        elif _same_reset(logged, reset):
+            return Outcome('weekly_exhausted')
+    db.set_auto_prime_weekly_wait(acc_id, reset or _WEEKLY_RESET_UNKNOWN)
+    until = f' at {reset}' if reset else ''
+    return Outcome('weekly_exhausted',
+                   f'{tag} — weekly limit used up; waiting for the weekly reset{until}')
+
+
 def _is_transient(status: Optional[int]) -> bool:
     return status is None or status == 429 or status >= 500
 
@@ -124,6 +166,7 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
       3. window running: confirm a pending send -> confirmed / active
          (or it ended < WINDOW_END_MARGIN_S ago -> active)
       4. weekly limit used up                   -> weekly_exhausted
+                                                   (logged once per weekly reset)
       5. back-off hold not over                 -> holding
       6. last accepted send < SETTLE_S ago      -> settling
       7. last send never showed a window        -> unconfirmed_disabled
@@ -161,10 +204,11 @@ def maybe_prime(db, account: Dict[str, Any], api: Dict[str, Any],
         if ended > now - timedelta(seconds=WINDOW_END_MARGIN_S):
             return Outcome('active')
 
-    # 4. A used-up weekly limit would only answer 429; not an error.
+    # 4. A used-up weekly limit would only answer 429; not an error. The wait
+    # is logged once per weekly reset, so a long gap is explained in cron.log.
     weekly = next((q for q in quotas if q['type'] == 'weekly'), None)
     if weekly is not None and weekly['percent_remaining'] <= 0:
-        return Outcome('weekly_exhausted')
+        return _weekly_exhausted(db, acc_id, weekly.get('resets_at'), now, tag)
 
     # 5. Back-off after a transient error.
     hold_until = state['hold_until']
