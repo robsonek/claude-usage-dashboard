@@ -245,7 +245,7 @@ class UsageDatabase:
 
             period_start_at = self._compute_period_start_at(
                 quota.get('type'), quota.get('model'), captured_at, resets_at,
-                data.get('account_id')
+                data.get('account_id'), quota.get('percent_remaining')
             )
 
             cursor.execute("""
@@ -268,12 +268,15 @@ class UsageDatabase:
     def _compute_period_start_at(self, quota_type: Optional[str], model: Optional[str],
                                   captured_at: datetime,
                                   resets_at: Optional[datetime],
-                                  account_id: Optional[int] = None) -> Optional[datetime]:
+                                  account_id: Optional[int] = None,
+                                  percent_remaining: Optional[float] = None) -> Optional[datetime]:
         """Determine when the current period started, distinguishing reset from shift.
 
         - same resets_at as previous snapshot → inherit prev.period_start_at
         - resets_at changed AND prev.resets_at is still in the future at *current*.captured_at
-          → SHIFT (Anthropic moved the goalpost mid-period), inherit prev.period_start_at
+          → SHIFT (Anthropic moved the goalpost mid-period), inherit prev.period_start_at,
+          unless the old window was cleared early (see _window_cleared) → new period:
+          fallback, but never before prev.period_start_at
         - resets_at changed AND prev.resets_at <= current.captured_at
           → RESET (the old deadline fired between prev and now), period_start_at = prev.resets_at
         - no prior data → fallback to resets_at − default-period
@@ -291,7 +294,7 @@ class UsageDatabase:
 
         cursor = self.conn.cursor()
         cursor.execute("""
-            SELECT q.resets_at, q.period_start_at, s.captured_at
+            SELECT q.resets_at, q.period_start_at, q.percent_remaining, s.captured_at
             FROM quotas q
             JOIN snapshots s ON s.id = q.snapshot_id
             WHERE q.quota_type = ?
@@ -329,8 +332,52 @@ class UsageDatabase:
             # the *most recent* period boundary rather than an ancient one.
             return max(prev_resets_at, fallback)
 
+        # The old deadline has not passed, but the old window was cleared early
+        # (a Limit reset): the new reset belongs to a new window, which cannot
+        # have started before the window it replaced.
+        cleared_reading = self._no_reset_reading_between(
+            quota_type, model, account_id, prev['captured_at'], captured_at)
+        if self._window_cleared(cleared_reading, prev['percent_remaining'], percent_remaining):
+            return max(fallback, prev_period_start_at) if prev_period_start_at else fallback
+
         # SHIFT: prev deadline still in the future, period continues with new end
         return prev_period_start_at if prev_period_start_at else fallback
+
+    @staticmethod
+    def _window_cleared(no_reset_reading_between: bool,
+                        prev_percent_remaining: Optional[float],
+                        percent_remaining: Optional[float]) -> bool:
+        """Whether the window behind a previous reading ended before its deadline:
+        a reading in between showed no window (no reset and nothing used, e.g. the
+        snapshot taken right after a Limit reset), or usage fell, which a running
+        window never does (a reset made elsewhere, read once the new window is in use).
+        """
+        if no_reset_reading_between:
+            return True
+        return (prev_percent_remaining is not None and percent_remaining is not None
+                and percent_remaining > prev_percent_remaining)
+
+    def _no_reset_reading_between(self, quota_type: Optional[str], model: Optional[str],
+                                  account_id: Optional[int], after, before: datetime) -> bool:
+        """Whether this account stored a reading of this quota that showed no
+        window (no reset and nothing used) strictly between two capture times.
+        A reading whose reset date was unreadable also has no reset, but keeps
+        its usage (api_usage_fetcher._make_quota), so it does not count."""
+        cursor = self.conn.cursor()
+        cursor.execute("""
+            SELECT 1
+            FROM quotas q
+            JOIN snapshots s ON s.id = q.snapshot_id
+            WHERE q.quota_type = ?
+              AND ((q.model IS NULL AND ? IS NULL) OR q.model = ?)
+              AND s.account_id IS ?
+              AND s.captured_at > ?
+              AND s.captured_at < ?
+              AND q.resets_at IS NULL
+              AND q.percent_remaining >= 100
+            LIMIT 1
+        """, (quota_type, model, model, account_id, after, before))
+        return cursor.fetchone() is not None
 
     @staticmethod
     def _parse_dt(value) -> Optional[datetime]:
@@ -1002,7 +1049,7 @@ class UsageDatabase:
         cursor = self.conn.cursor()
         cursor.execute("""
             SELECT q.id, q.quota_type, q.model, q.resets_at, q.period_start_at,
-                   s.captured_at, s.account_id
+                   q.percent_remaining, s.captured_at, s.account_id
             FROM quotas q
             JOIN snapshots s ON s.id = q.snapshot_id
             ORDER BY q.quota_type ASC, COALESCE(q.model, ''),
@@ -1050,6 +1097,12 @@ class UsageDatabase:
                     elif captured_at and prev['resets_at'] <= captured_at:
                         # RESET: clamp to fallback to handle long capture gaps
                         computed = max(prev['resets_at'], fallback)
+                    elif self._window_cleared(prev['no_reset_since'], prev['percent_remaining'],
+                                              row['percent_remaining']):
+                        # Old window cleared before its deadline (Limit reset): new
+                        # period, not starting before the window it replaced
+                        computed = (max(fallback, prev['period_start_at'])
+                                    if prev['period_start_at'] else fallback)
                     else:
                         # SHIFT: previous deadline still in future at this capture
                         computed = prev['period_start_at'] or fallback
@@ -1068,7 +1121,14 @@ class UsageDatabase:
                     'resets_at': resets_at,
                     'captured_at': captured_at,
                     'period_start_at': computed,
+                    'percent_remaining': row['percent_remaining'],
+                    'no_reset_since': False,
                 }
+            elif prev and (row['percent_remaining'] or 0) >= 100:
+                # ...but remember a reading that showed no window (no reset, nothing
+                # used): the window behind prev was cleared (insert time:
+                # _no_reset_reading_between). An unreadable reset keeps its usage.
+                prev['no_reset_since'] = True
 
         if resets_updates:
             cursor.executemany(
