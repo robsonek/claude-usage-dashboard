@@ -348,7 +348,7 @@ class UsageDatabase:
                         prev_percent_remaining: Optional[float],
                         percent_remaining: Optional[float]) -> bool:
         """Whether the window behind a previous reading ended before its deadline:
-        a reading in between had no reset at all (no window running, e.g. the
+        a reading in between showed no window (no reset and nothing used, e.g. the
         snapshot taken right after a Limit reset), or usage fell, which a running
         window never does (a reset made elsewhere, read once the new window is in use).
         """
@@ -359,8 +359,10 @@ class UsageDatabase:
 
     def _no_reset_reading_between(self, quota_type: Optional[str], model: Optional[str],
                                   account_id: Optional[int], after, before: datetime) -> bool:
-        """Whether this account stored a reading of this quota without a reset
-        strictly between two capture times."""
+        """Whether this account stored a reading of this quota that showed no
+        window (no reset and nothing used) strictly between two capture times.
+        A reading whose reset date was unreadable also has no reset, but keeps
+        its usage (api_usage_fetcher._make_quota), so it does not count."""
         cursor = self.conn.cursor()
         cursor.execute("""
             SELECT 1
@@ -372,6 +374,7 @@ class UsageDatabase:
               AND s.captured_at > ?
               AND s.captured_at < ?
               AND q.resets_at IS NULL
+              AND q.percent_remaining >= 100
             LIMIT 1
         """, (quota_type, model, model, account_id, after, before))
         return cursor.fetchone() is not None
@@ -1121,9 +1124,10 @@ class UsageDatabase:
                     'percent_remaining': row['percent_remaining'],
                     'no_reset_since': False,
                 }
-            elif prev:
-                # ...but remember it: a reading without a reset means the window
-                # behind prev was cleared (insert time: _no_reset_reading_between).
+            elif prev and (row['percent_remaining'] or 0) >= 100:
+                # ...but remember a reading that showed no window (no reset, nothing
+                # used): the window behind prev was cleared (insert time:
+                # _no_reset_reading_between). An unreadable reset keeps its usage.
                 prev['no_reset_since'] = True
 
         if resets_updates:
