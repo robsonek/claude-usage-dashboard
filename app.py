@@ -661,19 +661,26 @@ def api_accounts():
                     'binding_remaining': binding_remaining,
                     'binding_resets_at': binding_reset,
                     'early_limit': early_limit, 'early_hours': early_hours,
-                    'best_now': False})
-    # "Best now": the ready active account with the most headroom (first on ties),
-    # preferring accounts whose limits all last to reset over ones forecast to run
-    # out early.
-    best = None
-    for item in out:
-        if not (item['is_active'] and item['verdict'] == 'ready'):
-            continue
-        rank = (item['early_limit'] is None, item['binding_remaining'])
-        if best is None or rank > (best['early_limit'] is None, best['binding_remaining']):
-            best = item
-    if best is not None:
+                    'best_now': False, 'best_resets_soonest': False})
+    # "Best now": among ready active accounts, prefer ones whose limits all last to
+    # reset over ones forecast to run out early; then the weekly limit that resets
+    # soonest, so the quota that expires first gets used first; then the most
+    # headroom; first on ties. An unknown or passed weekly reset ranks last.
+    now = datetime.now(timezone.utc)
+    far = datetime.max.replace(tzinfo=timezone.utc)
+
+    def week_end(item):
+        reset = _parse_utc(item['weekly_resets_at'])
+        return reset if reset is not None and reset > now else far
+
+    ready = [i for i in out if i['is_active'] and i['verdict'] == 'ready']
+    if ready:
+        best = min(ready, key=lambda i: (i['early_limit'] is not None, week_end(i),
+                                         -i['binding_remaining']))
         best['best_now'] = True
+        # Say "resets soonest" only when no other ready account's week ends sooner.
+        best['best_resets_soonest'] = (week_end(best) < far and
+                                       all(week_end(best) <= week_end(i) for i in ready))
     return jsonify(out)
 
 

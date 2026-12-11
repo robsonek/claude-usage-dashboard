@@ -134,6 +134,23 @@ def test_best_now_note_only_promises_what_forecasts_support():
     assert js(f"L.bestNowNote({early})") == 'best now: most headroom'
 
 
+def test_best_now_note_names_the_weekly_reset():
+    # NOW is 2026-12-01 12:00 UTC; this week resets in 2d 22h.
+    soonest = ("{weekly_remaining: 92, weekly_resets_at: '2026-12-04T10:00:00Z', weekly_forecast: 'ok', "
+               "session_remaining: 100, session_forecast: 'ok', model_remaining: null, "
+               "best_resets_soonest: true}")
+    assert js(f"L.bestNowNote({soonest}, NOW)") == \
+        'best now: week resets soonest (in 2d 22h), 92% left, and every limit lasts to its reset'
+    # Passed over a sooner week that runs out early: state the facts, claim no ranking.
+    later = ("{weekly_remaining: 92, weekly_resets_at: '2026-12-04T10:00:00Z', weekly_forecast: null, "
+             "session_remaining: 100, session_forecast: 'ok', best_resets_soonest: false}")
+    assert js(f"L.bestNowNote({later}, NOW)") == 'best now: week resets in 2d 22h, 92% left'
+    # A weekly reading from before its reset says nothing about the new week.
+    passed = ("{weekly_remaining: 92, weekly_resets_at: '2026-11-30T10:00:00Z', weekly_forecast: null, "
+              "best_resets_soonest: false}")
+    assert js(f"L.bestNowNote({passed}, NOW)") == 'best now: most headroom'
+
+
 # ---- Critique round 2 (2026-12-02) ----
 
 def _sev(args):
