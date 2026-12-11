@@ -208,14 +208,24 @@ function forecastRow({ prediction, severity, blocked, now }) {
 
 // Why an account is "best now". Only promise that every limit lasts to its reset
 // when every limit with a reading has a forecast saying so: a missing forecast
-// (too little data) or an early run-out must not read as reassurance.
-function bestNowNote(a) {
+// (too little data) or an early run-out must not read as reassurance. Name the
+// weekly reset (the quota that expires first is used first); say "soonest" only
+// when the server found no other ready account whose week ends sooner.
+function bestNowNote(a, now) {
     const keys = ['weekly', 'session', 'model'].filter(k => a[`${k}_remaining`] !== null
                                                        && a[`${k}_remaining`] !== undefined);
     const lasts = !a.early_limit && keys.length > 0
         && keys.every(k => a[`${k}_forecast`] === 'ok');
-    return lasts ? 'best now: most headroom, and every limit lasts to its reset'
-                 : 'best now: most headroom';
+    const hrs = a.weekly_resets_at ? hoursUntil(a.weekly_resets_at, now) : null;
+    let note = 'best now: most headroom';
+    if (hrs !== null && hrs > 0) {
+        note = a.best_resets_soonest ? `best now: week resets soonest (in ${fmtRel(hrs)})`
+                                     : `best now: week resets in ${fmtRel(hrs)}`;
+        if (a.weekly_remaining !== null && a.weekly_remaining !== undefined) {
+            note += `, ${Math.round(a.weekly_remaining)}% left`;
+        }
+    }
+    return lasts ? note + ', and every limit lasts to its reset' : note;
 }
 
 // First line of an account card, from /api/accounts' verdict fields.

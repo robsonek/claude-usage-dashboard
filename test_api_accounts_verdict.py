@@ -36,6 +36,10 @@ def _z(dt):
     return dt.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+# One anchor for every snapshot, so equal *_reset_h give identical reset times.
+_NOW = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+
 def _account(db, label, active=True):
     acc = db.add_or_update_account(label=label, email=f'{label}@x.com', account_type='team',
                                    access_token='AT', refresh_token='RT', expires_at=1)
@@ -46,7 +50,7 @@ def _account(db, label, active=True):
 
 def _snap(db, acc, weekly, session, model=None, weekly_reset_h=60, session_reset_h=3,
           model_reset_h=60):
-    now = datetime.now(timezone.utc)
+    now = _NOW
     quotas = [
         {'type': 'weekly', 'percent_remaining': weekly,
          'resets_at': _z(now + timedelta(hours=weekly_reset_h)), 'time_remaining_seconds': 1},
@@ -188,3 +192,55 @@ def test_ready_account_carries_early_warning_and_loses_best_now(client, monkeypa
     assert data['beta']['early_limit'] is None and data['beta']['early_hours'] is None
     # best now prefers a ready account that lasts to reset
     assert data['beta']['best_now'] is True and data['alpha']['best_now'] is False
+
+
+# ---- best now uses the quota that expires first ----
+
+def test_best_now_prefers_the_week_that_resets_soonest(client):
+    c, db = client
+    _snap(db, _account(db, 'A'), weekly=98, session=99, weekly_reset_h=150)
+    _snap(db, _account(db, 'B'), weekly=92, session=100, weekly_reset_h=70)
+    _snap(db, _account(db, 'C'), weekly=97, session=91, weekly_reset_h=95)
+    acc = _by_label(c)
+    assert [k for k, v in acc.items() if v['best_now']] == ['B']
+    assert acc['B']['best_resets_soonest'] is True
+    assert acc['A']['best_resets_soonest'] is False
+
+
+def test_best_now_same_reset_goes_to_most_headroom(client):
+    c, db = client
+    _snap(db, _account(db, 'A'), weekly=60, session=90, weekly_reset_h=70)
+    _snap(db, _account(db, 'B'), weekly=80, session=95, weekly_reset_h=70)
+    acc = _by_label(c)
+    assert acc['B']['best_now'] is True and acc['A']['best_now'] is False
+    assert acc['B']['best_resets_soonest'] is True
+
+
+def test_best_now_passed_weekly_reset_counts_as_unknown(client):
+    c, db = client
+    # A's weekly reading is from before its reset: when the new week ends is unknown.
+    _snap(db, _account(db, 'A'), weekly=0, session=95, weekly_reset_h=-2)
+    _snap(db, _account(db, 'B'), weekly=50, session=95, weekly_reset_h=100)
+    acc = _by_label(c)
+    assert acc['B']['best_now'] is True and acc['A']['best_now'] is False
+
+
+def test_best_now_skips_sooner_week_that_runs_out_early(client, monkeypatch):
+    c, db = client
+    _snap(db, _account(db, 'alpha'), weekly=90, session=90, weekly_reset_h=30)
+    _snap(db, _account(db, 'beta'), weekly=60, session=60, weekly_reset_h=70)
+    calls = []
+
+    def fake(history, limit_type='weekly'):
+        # Calls 1-3 belong to alpha (id order): its weekly runs out before reset.
+        calls.append(limit_type)
+        if limit_type == 'weekly' and len(calls) <= 3:
+            return {'runs_out_before_reset': True, 'forecast_severity': 'critical',
+                    'hours_early': 5.0, 'will_exceed': True}
+        return {'runs_out_before_reset': False, 'forecast_severity': 'ok', 'will_exceed': False}
+
+    monkeypatch.setattr(app_module, 'calculate_prediction', fake)
+    acc = _by_label(c)
+    assert acc['beta']['best_now'] is True and acc['alpha']['best_now'] is False
+    # alpha's week resets sooner, so beta must not be described as resetting soonest
+    assert acc['beta']['best_resets_soonest'] is False
