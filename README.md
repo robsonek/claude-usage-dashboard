@@ -404,5 +404,9 @@ Add a logrotate rule at `/etc/logrotate.d/claude-dashboard`:
 
 Or truncate manually from time to time: `: > ~/claude-dashboard/cron.log`.
 
+## License
+
+[MIT](LICENSE)
+
 ---
 Deployment completed successfully.
